@@ -8,6 +8,7 @@
 #include "world.hpp"
 #include "vehdata.hpp"
 #include "suspension.hpp"
+#include "tire_fx.hpp"
 #include <string>
 #include <vector>
 #include <array>
@@ -97,7 +98,7 @@ public:
 
     void toggle_headlights();
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
-    void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt);
+    void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void render() const;
     void render_lights(const Vec3& cam_pos) const;
 };
@@ -108,6 +109,7 @@ public:
     std::unordered_map<std::string, Handling> handling_table;
     CarCols carcols;
     std::vector<Car> cars;
+    TireFxSystem tire_fx;
 
     static VehicleManager load(World& world, GlGpu& gpu);
 
@@ -125,6 +127,7 @@ public:
     void render(float ambient = 0.38f) const;
     void render(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) const;
     void render_lights(const Vec3& cam_pos) const;
+    void render_tire_fx(const Vec3& cam_pos, const Vec3& ambient_light = Vec3{1.0f, 1.0f, 1.0f}) const;
 
 private:
     std::unordered_map<std::string, uint32_t> m_generic_textures;

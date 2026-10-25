@@ -394,7 +394,7 @@ int run_viewer(World& world) {
 
             bool handbrake = is_key_down(VK_SPACE);
 
-            car.step(phys, world, throttle, steer_in, handbrake, dt);
+            car.step(phys, world, throttle, steer_in, handbrake, dt, &veh_mgr.tire_fx);
 
             if (cj) {
                 cj->driving_pose(car, throttle, 0.0f, dt);
@@ -497,9 +497,10 @@ int run_viewer(World& world) {
 
         for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
             if (!driving_car.has_value() || *driving_car != i) {
-                veh_mgr.cars[i].step(phys, world, 0.0f, 0.0f, true, dt);
+                veh_mgr.cars[i].step(phys, world, 0.0f, 0.0f, true, dt, &veh_mgr.tire_fx);
             }
         }
+        veh_mgr.tire_fx.update(dt);
 
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));
         float tan_y = std::tan(fov_y * 0.5f);
@@ -534,15 +535,18 @@ int run_viewer(World& world) {
             draws
         );
 
-        if (!veh_mgr.cars.empty()) {
+        if (!veh_mgr.cars.empty() || veh_mgr.tire_fx.active_skid_points() > 0 || veh_mgr.tire_fx.active_particles() > 0) {
             glMatrixMode(GL_PROJECTION);
             glLoadMatrixf(proj_mat.data());
             glMatrixMode(GL_MODELVIEW);
             glLoadMatrixf(view_mat.data());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
-            veh_mgr.render(sky.object_ambient, sky.directional, sky.sun_dir);
-            veh_mgr.render_lights(cam_pos);
+            if (!veh_mgr.cars.empty()) {
+                veh_mgr.render(sky.object_ambient, sky.directional, sky.sun_dir);
+                veh_mgr.render_lights(cam_pos);
+            }
+            veh_mgr.render_tire_fx(cam_pos, sky.ambient);
         }
 
         if (!driving_car.has_value() && walking_mode && cj) {

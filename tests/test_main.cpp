@@ -13,6 +13,7 @@
 #include "sa/vehdata.hpp"
 #include "sa/suspension.hpp"
 #include "sa/car.hpp"
+#include "sa/tire_fx.hpp"
 #include "sa/timecyc.hpp"
 #include "sa/weather.hpp"
 #include <iostream>
@@ -967,6 +968,61 @@ int main() {
         car.render_lights({0.0f, 0.0f, 0.0f});
 
         std::cout << "  ✓ vehicle headlights, road beam projection, brake flares, and reverse lights passed\n";
+    }
+
+    {
+        std::cout << "[Test 20: 3D tire skid marks and dynamic smoke particles]\n";
+        sa::TireFxSystem fx;
+        assert(fx.active_skid_points() == 0);
+        assert(fx.active_particles() == 0);
+
+        fx.add_wheel_sample(0, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, 0.12f, 0.05f, 10.0f, 0.05f);
+        assert(fx.active_skid_points() == 0);
+        assert(fx.active_particles() == 0);
+
+        fx.add_wheel_sample(0, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, 0.12f, 0.85f, 15.0f, 0.05f);
+        assert(fx.active_skid_points() == 1);
+        assert(fx.active_particles() >= 1);
+
+        fx.add_wheel_sample(0, {0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, 0.12f, 0.85f, 15.0f, 0.05f);
+        assert(fx.active_skid_points() == 2);
+        assert(fx.ribbons[0].points.size() == 2);
+        assert(fx.ribbons[0].points[0].p1.x < fx.ribbons[0].points[0].p2.x);
+        assert(fx.ribbons[0].points[0].p1.z > 0.0f);
+
+        size_t particle_count = fx.active_particles();
+        assert(particle_count > 0);
+        fx.update(0.05f);
+        assert(fx.active_particles() <= particle_count);
+        (void)particle_count;
+
+        fx.update(26.0f);
+        assert(fx.active_skid_points() == 0);
+        assert(fx.active_particles() == 0);
+
+        for (int i = 0; i < 3500; ++i) {
+            float fi = static_cast<float>(i);
+            fx.add_wheel_sample(1, {fi * 0.4f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, 0.12f, 0.9f, 20.0f, 0.01f);
+        }
+        assert(fx.active_skid_points() <= sa::TireFxSystem::MAX_SKID_POINTS);
+
+        fx.render({0.0f, 0.0f, 5.0f}, {1.0f, 1.0f, 1.0f});
+
+        fx.clear();
+        assert(fx.active_skid_points() == 0);
+        assert(fx.active_particles() == 0);
+
+        sa::Phys phys;
+        sa::World world;
+        sa::Car car;
+        car.id = 1;
+        car.speed = 15.0f;
+        car.grounded = true;
+        car.wheel_contacts = {true, true, true, true};
+        car.step(phys, world, 1.0f, 0.8f, true, 0.05f, &fx);
+        assert(fx.active_skid_points() > 0 || fx.active_particles() > 0);
+
+        std::cout << "  ✓ 3D tire skid marks and dynamic smoke particles passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

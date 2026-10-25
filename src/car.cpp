@@ -108,7 +108,7 @@ static inline void spring_axis(float& val, float& vel, float target, float stiff
     val += vel * dt;
 }
 
-void Car::step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt) {
+void Car::step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx) {
     if (dt <= 0.0f) return;
     dt = std::min(dt, 0.05f);
 
@@ -225,6 +225,13 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     float preload = 5.0f / (40.0f * std::max(0.1f, handling.suspension_force) * std::max(0.01f, handling.suspension_bias));
     preload = std::clamp(preload, 0.05f, 0.40f);
 
+    struct WheelHitInfo {
+        Vec3 normal{0.0f, 0.0f, 1.0f};
+        float height = 0.0f;
+        bool contact = false;
+    };
+    std::vector<WheelHitInfo> wheel_hits(wheel_pts.size());
+
     for (size_t i = 0; i < wheel_pts.size(); ++i) {
         const auto& w = wheel_pts[i];
         float radius = model.radius_at(w.pos);
@@ -241,6 +248,8 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
             float dist_from_hub = (pos.z + arm.z) - hit->height;
             sc.compression = std::clamp((dist_from_hub - radius) / travel, 0.0f, 1.0f);
             sc.normal = Vec3{0.0f, 0.0f, 1.0f};
+
+            wheel_hits[i] = {hit->normal, hit->height, true};
 
             if (i < wheel_contacts.size()) {
                 wheel_contacts[i] = true;
@@ -465,6 +474,45 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     for (size_t i = 0; i < wheel_pts.size() && i < wheel_rotations.size(); ++i) {
         float rad = model.radius_at(wheel_pts[i].pos);
         wheel_rotations[i] -= (speed / std::max(0.1f, rad)) * dt;
+    }
+
+    if (tire_fx) {
+        for (size_t i = 0; i < wheel_pts.size(); ++i) {
+            uint64_t track_id = (id << 3) | static_cast<uint64_t>(i);
+            bool in_contact = grounded && (i < wheel_contacts.size() ? wheel_contacts[i] : wheel_hits[i].contact);
+            if (in_contact) {
+                float long_slip = 0.0f;
+                if (braking && std::abs(speed) > 1.0f) {
+                    long_slip = std::clamp(std::abs(speed) / 10.0f, 0.0f, 1.0f);
+                } else if (handbrake && i >= 2) {
+                    long_slip = std::clamp(std::abs(speed) / 6.0f, 0.0f, 1.0f);
+                } else if (std::abs(throttle) > 0.6f && std::abs(speed) < 3.0f) {
+                    bool driven = (handling.drive_type == '4') ||
+                                  (handling.drive_type == 'F' && i < 2) ||
+                                  (handling.drive_type == 'R' && i >= 2);
+                    if (driven) {
+                        long_slip = 0.85f * std::abs(throttle);
+                    }
+                }
+                float lat_slip = std::clamp(std::abs(lateral_speed) / 4.0f, 0.0f, 1.0f);
+                float total_slip = std::clamp(std::sqrt(long_slip * long_slip + lat_slip * lat_slip), 0.0f, 1.0f);
+
+                float wheel_steer = (wheel_pts[i].pos.y > 0.0f) ? steer : 0.0f;
+                Vec3 w_right = r * std::cos(wheel_steer) + f * std::sin(wheel_steer);
+                float rad = model.radius_at(wheel_pts[i].pos);
+                float z_contact = wheel_hits[i].contact ? wheel_hits[i].height : (pos.z + u.z * wheel_pts[i].pos.z - rad);
+                Vec3 contact_pt{
+                    pos.x + r.x * wheel_pts[i].pos.x + f.x * wheel_pts[i].pos.y,
+                    pos.y + r.y * wheel_pts[i].pos.x + f.y * wheel_pts[i].pos.y,
+                    z_contact
+                };
+                Vec3 norm = wheel_hits[i].contact ? wheel_hits[i].normal : Vec3{0.0f, 0.0f, 1.0f};
+                float half_w = 0.12f;
+                tire_fx->add_wheel_sample(track_id, contact_pt, norm, w_right, half_w, total_slip, speed, dt);
+            } else {
+                tire_fx->add_wheel_sample(track_id, pos, Vec3{0.0f, 0.0f, 1.0f}, r, 0.12f, 0.0f, speed, dt);
+            }
+        }
     }
 }
 
@@ -1047,8 +1095,9 @@ std::optional<size_t> VehicleManager::spawn(
 
 void VehicleManager::step(const Phys& phys, const World& world, float dt) {
     for (auto& car : cars) {
-        car.step(phys, world, 0.0f, 0.0f, false, dt);
+        car.step(phys, world, 0.0f, 0.0f, false, dt, &tire_fx);
     }
+    tire_fx.update(dt);
 }
 
 void VehicleManager::render(float ambient) const {
@@ -1071,6 +1120,10 @@ void VehicleManager::render_lights(const Vec3& cam_pos) const {
     for (const auto& car : cars) {
         car.render_lights(cam_pos);
     }
+}
+
+void VehicleManager::render_tire_fx(const Vec3& cam_pos, const Vec3& ambient_light) const {
+    tire_fx.render(cam_pos, ambient_light);
 }
 
 }
