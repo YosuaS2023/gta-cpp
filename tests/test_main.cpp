@@ -1027,51 +1027,59 @@ int main() {
     }
 
     {
-        std::cout << "[Test 21: Circular Radar mini-map, speedometer gauge, and HUD status bars]\n";
+        std::cout << "[Test 21: Authentic GTA SA Radar tiles, HUD damage absorption, and map rendering]\n";
         sa::Hud hud;
-        assert(hud.visible);
-        assert(hud.show_radar);
-        assert(hud.show_speedo);
-        assert(hud.show_status);
-        assert(hud.show_clock);
-        assert(hud.show_coords);
+        hud.health = 100.0f;
+        hud.armour = 25.0f;
 
-        assert(sa::Hud::text_width("120", 1.0f) == 18.0f);
-        assert(sa::Hud::text_width("KM/H", 2.0f) == 48.0f);
+        hud.damage(40.0f, true);
+        assert(hud.health == 85.0f);
+        assert(hud.armour == 0.0f);
 
-        sa::Hud::draw_rect(0.0f, 0.0f, 10.0f, 10.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_rect_outline(0.0f, 0.0f, 10.0f, 10.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_circle(50.0f, 50.0f, 20.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_circle_outline(50.0f, 50.0f, 20.0f, 2.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_arc(50.0f, 50.0f, 15.0f, 20.0f, 0.0f, 180.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_triangle(0.0f, 0.0f, 5.0f, 10.0f, -5.0f, 10.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-        sa::Hud::draw_text(10.0f, 10.0f, "GTA SA 2026", 1.5f, {1.0f, 1.0f, 1.0f, 1.0f});
+        hud.armour = 50.0f;
+        hud.damage(10.0f, false);
+        assert(hud.health == 75.0f);
+        assert(hud.armour == 50.0f);
 
-        sa::HudState state;
-        state.player_pos = {2490.0f, -1670.0f, 15.0f};
-        state.player_yaw = 1.57f;
-        state.cam_yaw = 0.0f;
-        state.time_hours = 21.5f;
-        state.fps = 120.0f;
-        state.player_health = 85.0f;
-        state.player_armor = 50.0f;
-        state.blips.push_back({{2500.0f, -1650.0f, 15.0f}, {1.0f, 0.9f, 0.2f, 1.0f}, 5.0f, 0});
+        hud.damage(-5.0f, true);
+        assert(hud.health == 75.0f);
 
-        hud.render(1280, 720, state);
+        auto t = sa::Hud::tile(0, {0.0f, 0.0f}, 6000.0f, {0.0f, 0.0f, 600.0f, 600.0f});
+        assert(t.has_value());
+        assert(std::abs(t->first[0] - 0.0f) < 0.001f);
+        assert(std::abs(t->first[1] - 0.0f) < 0.001f);
+        assert(std::abs(t->first[2] - 50.0f) < 0.001f);
+        assert(std::abs(t->first[3] - 50.0f) < 0.001f);
+        assert(std::abs(t->second[0] - 0.0f) < 0.001f);
+        assert(std::abs(t->second[1] - 0.0f) < 0.001f);
+        assert(std::abs(t->second[2] - 1.0f) < 0.001f);
+        assert(std::abs(t->second[3] - 1.0f) < 0.001f);
 
-        state.in_vehicle = true;
-        state.vehicle_speed = 35.0f;
-        state.vehicle_gear = 3;
-        state.handbrake = true;
-        state.headlights = true;
-        state.vehicle_health = 950.0f;
+        assert(!sa::Hud::tile(0, {2500.0f, -1700.0f}, 300.0f, {0.0f, 0.0f, 150.0f, 150.0f}).has_value());
+        assert(!sa::Hud::tile(144, {0.0f, 0.0f}, 1.0f, {0.0f, 0.0f, 0.0f, 0.0f}).has_value());
 
-        hud.render(1920, 1080, state);
+        size_t active_tiles = 0;
+        for (size_t i = 0; i < 144; ++i) {
+            if (sa::Hud::tile(i, {2500.0f, -1700.0f}, 300.0f, {0.0f, 0.0f, 150.0f, 150.0f}).has_value()) {
+                active_tiles++;
+            }
+        }
+        assert(active_tiles > 0);
 
-        hud.visible = false;
-        hud.render(1280, 720, state);
+        hud.message("MISSION PASSED");
+        assert(hud.hint == "MISSION PASSED");
+        assert(hud.hint_time == 4.0f);
+        hud.update(5.0f);
+        assert(hud.hint_time == 0.0f);
 
-        std::cout << "  ✓ Circular Radar mini-map, speedometer gauge, and HUD status bars passed\n";
+        std::vector<sa::Car> cars;
+        hud.render(1280, 720, {2495.0f, -1685.0f, 15.0f}, 0.0f, 21, std::nullopt, cars);
+        hud.render(1280, 720, {2495.0f, -1685.0f, 15.0f}, 1.57f, 12, 35.0f, cars);
+
+        hud.map = true;
+        hud.render(1920, 1080, {0.0f, 0.0f, 0.0f}, 0.0f, 12, std::nullopt, cars);
+
+        std::cout << "  ✓ Authentic GTA SA Radar tiles, HUD damage absorption, and map rendering passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

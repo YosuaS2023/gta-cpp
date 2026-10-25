@@ -4,466 +4,324 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <tuple>
 
 namespace sa {
 
 namespace {
 
-constexpr float PI = 3.1415926535f;
-constexpr float DEG_TO_RAD = PI / 180.0f;
-
-const uint8_t FONT_5X7[128][7] = {
-    {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-    {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // ' '
-    {0x04, 0x04, 0x04, 0x04, 0x00, 0x00, 0x04}, // '!'
-    {0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00}, // '"'
-    {0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00}, // '#'
-    {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04}, // '$'
-    {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03}, // '%'
-    {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D}, // '&'
-    {0x0C, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00}, // '\''
-    {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}, // '('
-    {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}, // ')'
-    {0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00}, // '*'
-    {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}, // '+'
-    {0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08}, // ','
-    {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}, // '-'
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}, // '.'
-    {0x01, 0x02, 0x04, 0x08, 0x10, 0x00, 0x00}, // '/'
-    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, // '0'
-    {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, // '1'
-    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, // '2'
-    {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}, // '3'
-    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, // '4'
-    {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}, // '5'
-    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, // '6'
-    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, // '7'
-    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, // '8'
-    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, // '9'
-    {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00}, // ':'
-    {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08}, // ';'
-    {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02}, // '<'
-    {0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00, 0x00}, // '='
-    {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08}, // '>'
-    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}, // '?'
-    {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0F}, // '@'
-    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, // 'A'
-    {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}, // 'B'
-    {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, // 'C'
-    {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C}, // 'D'
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, // 'E'
-    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, // 'F'
-    {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}, // 'G'
-    {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, // 'H'
-    {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, // 'I'
-    {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}, // 'J'
-    {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}, // 'K'
-    {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}, // 'L'
-    {0x11, 0x1B, 0x15, 0x11, 0x11, 0x11, 0x11}, // 'M'
-    {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}, // 'N'
-    {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, // 'O'
-    {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}, // 'P'
-    {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}, // 'Q'
-    {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}, // 'R'
-    {0x0E, 0x11, 0x10, 0x0E, 0x01, 0x11, 0x0E}, // 'S'
-    {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, // 'T'
-    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, // 'U'
-    {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}, // 'V'
-    {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}, // 'W'
-    {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}, // 'X'
-    {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}, // 'Y'
-    {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}, // 'Z'
-    {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E}, // '['
-    {0x10, 0x08, 0x04, 0x02, 0x01, 0x00, 0x00}, // '\'
-    {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E}, // ']'
-    {0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00}, // '^'
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F}, // '_'
-    {0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00}, // '`'
-    {0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F}, // 'a'
-    {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E}, // 'b'
-    {0x00, 0x00, 0x0E, 0x11, 0x10, 0x11, 0x0E}, // 'c'
-    {0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F}, // 'd'
-    {0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E}, // 'e'
-    {0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08}, // 'f'
-    {0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x0E}, // 'g'
-    {0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11}, // 'h'
-    {0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E}, // 'i'
-    {0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C}, // 'j'
-    {0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12}, // 'k'
-    {0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, // 'l'
-    {0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11}, // 'm'
-    {0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11}, // 'n'
-    {0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E}, // 'o'
-    {0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10}, // 'p'
-    {0x00, 0x00, 0x0D, 0x13, 0x0F, 0x01, 0x01}, // 'q'
-    {0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10}, // 'r'
-    {0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E}, // 's'
-    {0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06}, // 't'
-    {0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D}, // 'u'
-    {0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04}, // 'v'
-    {0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A}, // 'w'
-    {0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11}, // 'x'
-    {0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E}, // 'y'
-    {0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F}, // 'z'
-    {0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02}, // '{'
-    {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}, // '|'
-    {0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08}, // '}'
-    {0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00}, // '~'
-    {}
-};
-
+static std::string to_lower(std::string_view sv) {
+    std::string s(sv);
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
 }
 
-Hud::Hud() = default;
-
-void Hud::init(World& world, GlGpu& gpu) {
-    (void)world;
-    (void)gpu;
+static void apply_damage(float& health, float& armour, float amount, bool use_armour) {
+    if (!std::isfinite(amount) || amount <= 0.0f) return;
+    float absorbed = use_armour ? std::min(amount, std::max(0.0f, armour)) : 0.0f;
+    armour = std::max(0.0f, armour - absorbed);
+    health = std::max(0.0f, health - (amount - absorbed));
 }
 
-void Hud::draw_rect(float x, float y, float w, float h, const Color4f& col) {
-    glColor4f(col.r, col.g, col.b, col.a);
+static void hud_quad(std::array<float, 4> rect, std::array<float, 4> uv, uint32_t tex, std::array<uint8_t, 4> color) {
+    if (tex != 0) {
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, tex);
+    } else {
+        glDisable(GL_TEXTURE_2D);
+    }
+    glColor4ub(color[0], color[1], color[2], color[3]);
     glBegin(GL_QUADS);
-    glVertex2f(x, y);
-    glVertex2f(x + w, y);
-    glVertex2f(x + w, y + h);
-    glVertex2f(x, y + h);
+    glTexCoord2f(uv[0], uv[1]); glVertex2f(rect[0], rect[1]);
+    glTexCoord2f(uv[2], uv[1]); glVertex2f(rect[2], rect[1]);
+    glTexCoord2f(uv[2], uv[3]); glVertex2f(rect[2], rect[3]);
+    glTexCoord2f(uv[0], uv[3]); glVertex2f(rect[0], rect[3]);
     glEnd();
 }
 
-void Hud::draw_rect_outline(float x, float y, float w, float h, float thickness, const Color4f& col) {
-    draw_rect(x, y, w, thickness, col);
-    draw_rect(x, y + h - thickness, w, thickness, col);
-    draw_rect(x, y + thickness, thickness, h - 2.0f * thickness, col);
-    draw_rect(x + w - thickness, y + thickness, thickness, h - 2.0f * thickness, col);
 }
 
-void Hud::draw_circle(float cx, float cy, float r, int segments, const Color4f& col) {
-    glColor4f(col.r, col.g, col.b, col.a);
-    glBegin(GL_TRIANGLE_FAN);
-    glVertex2f(cx, cy);
-    float step = 2.0f * PI / static_cast<float>(segments);
-    for (int i = 0; i <= segments; ++i) {
-        float a = static_cast<float>(i) * step;
-        glVertex2f(cx + std::cos(a) * r, cy + std::sin(a) * r);
+Hud::Hud() {
+    radar.assign(144, 0);
+}
+
+std::optional<Hud> Hud::load(World& world, GlGpu& gpu) {
+    Hud hud;
+    if (auto font_opt = HudFont::load(world.root)) {
+        hud.font = std::move(*font_opt);
+        for (size_t i = 0; i < 2; ++i) {
+            if (const auto* im = hud.font.font_image(i)) {
+                hud.textures[im->name] = gpu.texture(*im);
+            }
+        }
+        for (const auto& im : hud.font.icons) {
+            hud.textures[im.name] = gpu.texture(im);
+        }
     }
-    glEnd();
-}
 
-void Hud::draw_circle_outline(float cx, float cy, float r, float thickness, int segments, const Color4f& col) {
-    float r_in = std::max(0.0f, r - thickness * 0.5f);
-    float r_out = r + thickness * 0.5f;
-    glColor4f(col.r, col.g, col.b, col.a);
-    glBegin(GL_TRIANGLE_STRIP);
-    float step = 2.0f * PI / static_cast<float>(segments);
-    for (int i = 0; i <= segments; ++i) {
-        float a = static_cast<float>(i) * step;
-        float ca = std::cos(a);
-        float sa = std::sin(a);
-        glVertex2f(cx + ca * r_out, cy + sa * r_out);
-        glVertex2f(cx + ca * r_in, cy + sa * r_in);
-    }
-    glEnd();
-}
-
-void Hud::draw_arc(float cx, float cy, float r_in, float r_out, float start_deg, float end_deg, int segments, const Color4f& col) {
-    if (segments < 2 || end_deg <= start_deg) return;
-    glColor4f(col.r, col.g, col.b, col.a);
-    glBegin(GL_TRIANGLE_STRIP);
-    float step = (end_deg - start_deg) * DEG_TO_RAD / static_cast<float>(segments);
-    float base = start_deg * DEG_TO_RAD;
-    for (int i = 0; i <= segments; ++i) {
-        float a = base + static_cast<float>(i) * step;
-        float ca = std::cos(a);
-        float sa = std::sin(a);
-        glVertex2f(cx + ca * r_out, cy + sa * r_out);
-        glVertex2f(cx + ca * r_in, cy + sa * r_in);
-    }
-    glEnd();
-}
-
-void Hud::draw_triangle(float x1, float y1, float x2, float y2, float x3, float y3, const Color4f& col) {
-    glColor4f(col.r, col.g, col.b, col.a);
-    glBegin(GL_TRIANGLES);
-    glVertex2f(x1, y1);
-    glVertex2f(x2, y2);
-    glVertex2f(x3, y3);
-    glEnd();
-}
-
-void Hud::draw_text(float x, float y, const std::string& text, float scale, const Color4f& col) {
-    glColor4f(col.r, col.g, col.b, col.a);
-    float cur_x = x;
-    glBegin(GL_QUADS);
-    for (char ch : text) {
-        uint8_t u = static_cast<uint8_t>(ch);
-        if (u < 128) {
-            const auto& rows = FONT_5X7[u];
-            for (int r = 0; r < 7; ++r) {
-                uint8_t row_bits = rows[r];
-                for (int c = 0; c < 5; ++c) {
-                    if ((row_bits & (0x10 >> c)) != 0) {
-                        float px = cur_x + static_cast<float>(c) * scale;
-                        float py = y + static_cast<float>(r) * scale;
-                        glVertex2f(px, py);
-                        glVertex2f(px + scale, py);
-                        glVertex2f(px + scale, py + scale);
-                        glVertex2f(px, py + scale);
+    hud.radar.assign(144, 0);
+    for (size_t i = 0; i < 144; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "radar%02zu.txd", i);
+        if (auto bytes = world.read_file(name)) {
+            if (auto imgs = parse_txd(*bytes)) {
+                char tex_name[32];
+                std::snprintf(tex_name, sizeof(tex_name), "radar%02zu", i);
+                std::string target = to_lower(tex_name);
+                for (const auto& im : *imgs) {
+                    if (to_lower(im.name) == target) {
+                        hud.radar[i] = gpu.texture(im);
+                        break;
                     }
                 }
             }
         }
-        cur_x += 6.0f * scale;
     }
-    glEnd();
+
+    return hud;
 }
 
-float Hud::text_width(const std::string& text, float scale) {
-    return static_cast<float>(text.size()) * (6.0f * scale);
+void Hud::message(std::string_view text) {
+    hint = text;
+    hint_time = 4.0f;
 }
 
-void Hud::render_radar(int screen_w, int screen_h, const HudState& state) const {
-    (void)screen_w;
-    float cx = 120.0f;
-    float cy = static_cast<float>(screen_h) - 115.0f;
-    float R = 75.0f;
+void Hud::damage(float amount, bool use_armour) {
+    apply_damage(health, armour, amount, use_armour);
+}
 
-    draw_circle(cx, cy, R + 7.0f, 48, {0.04f, 0.05f, 0.07f, 0.95f});
-    draw_circle_outline(cx, cy, R + 0.5f, 2.5f, 48, {0.26f, 0.30f, 0.38f, 0.90f});
-    draw_circle(cx, cy, R, 48, {0.07f, 0.09f, 0.13f, 0.88f});
-
-    draw_circle_outline(cx, cy, R * 0.35f, 1.0f, 32, {0.20f, 0.25f, 0.35f, 0.35f});
-    draw_circle_outline(cx, cy, R * 0.70f, 1.0f, 36, {0.20f, 0.25f, 0.35f, 0.35f});
-
-    float rot = -state.cam_yaw;
-    float cos_r = std::cos(rot);
-    float sin_r = std::sin(rot);
-
-    glColor4f(0.18f, 0.24f, 0.32f, 0.40f);
-    glBegin(GL_LINES);
-    constexpr float GRID_SPACING = 30.0f;
-    for (int g = -2; g <= 2; ++g) {
-        float offset = static_cast<float>(g) * GRID_SPACING;
-        float x1 = -R * 0.9f;
-        float x2 = R * 0.9f;
-        float rx1 = x1 * cos_r - offset * sin_r;
-        float ry1 = x1 * sin_r + offset * cos_r;
-        float rx2 = x2 * cos_r - offset * sin_r;
-        float ry2 = x2 * sin_r + offset * cos_r;
-        glVertex2f(cx + rx1, cy + ry1);
-        glVertex2f(cx + rx2, cy + ry2);
-
-        float gx1 = offset * cos_r - x1 * sin_r;
-        float gy1 = offset * sin_r + x1 * cos_r;
-        float gx2 = offset * cos_r - x2 * sin_r;
-        float gy2 = offset * sin_r + x2 * cos_r;
-        glVertex2f(cx + gx1, cy + gy1);
-        glVertex2f(cx + gx2, cy + gy2);
+void Hud::update(float dt) {
+    if (hint_time > 0.0f) {
+        hint_time = std::max(0.0f, hint_time - dt);
     }
-    glEnd();
+}
 
-    float north_ang = rot - (PI * 0.5f);
-    float nx = cx + std::cos(north_ang) * (R - 5.0f);
-    float ny = cy + std::sin(north_ang) * (R - 5.0f);
-    draw_triangle(
-        nx, ny,
-        nx - std::sin(north_ang) * 4.0f - std::cos(north_ang) * 6.0f,
-        ny + std::cos(north_ang) * 4.0f - std::sin(north_ang) * 6.0f,
-        nx + std::sin(north_ang) * 4.0f - std::cos(north_ang) * 6.0f,
-        ny - std::cos(north_ang) * 4.0f - std::sin(north_ang) * 6.0f,
-        {0.95f, 0.20f, 0.20f, 0.95f}
-    );
-    draw_text(nx - 3.0f, ny - 15.0f, "N", 1.2f, {0.95f, 0.25f, 0.25f, 0.95f});
+std::optional<std::pair<std::array<float, 4>, std::array<float, 4>>> Hud::tile(
+    size_t i,
+    Vec2 center,
+    float span,
+    std::array<float, 4> rect
+) {
+    if (i >= 144 || !std::isfinite(span) || span <= 0.0f) return std::nullopt;
+    float left = -3000.0f + static_cast<float>(i % 12) * 500.0f;
+    float top  =  3000.0f - static_cast<float>(i / 12) * 500.0f;
 
-    constexpr float WORLD_TO_RADAR = 0.28f;
-    for (const auto& blip : state.blips) {
-        float dx = blip.pos.x - state.player_pos.x;
-        float dy = blip.pos.y - state.player_pos.y;
-        float rx = (dx * cos_r - dy * sin_r) * WORLD_TO_RADAR;
-        float ry = -(dx * sin_r + dy * cos_r) * WORLD_TO_RADAR;
-        float dist = std::sqrt(rx * rx + ry * ry);
-        if (dist > R - 6.0f) {
-            rx = (rx / dist) * (R - 6.0f);
-            ry = (ry / dist) * (R - 6.0f);
-        }
-        draw_rect(cx + rx - 2.5f, cy + ry - 2.5f, 5.0f, 5.0f, blip.color);
-    }
-
-    float head_ang = -(state.player_yaw - state.cam_yaw) - (PI * 0.5f);
-    float h_cos = std::cos(head_ang);
-    float h_sin = std::sin(head_ang);
-
-    auto xform = [&](float px, float py) -> std::pair<float, float> {
-        return {cx + px * h_cos - py * h_sin, cy + px * h_sin + py * h_cos};
+    auto project = [&](float x, float y) -> std::array<float, 2> {
+        return {
+            rect[0] + ((x - center.x) / span + 0.5f) * (rect[2] - rect[0]),
+            rect[1] + ((center.y - y) / span + 0.5f) * (rect[3] - rect[1])
+        };
     };
 
-    auto tip = xform(9.0f, 0.0f);
-    auto left_p = xform(-7.0f, -6.0f);
-    auto right_p = xform(-7.0f, 6.0f);
-    auto notch = xform(-3.0f, 0.0f);
+    auto a = project(left, top);
+    auto b = project(left + 500.0f, top - 500.0f);
+    std::array<float, 4> cut = {
+        std::max(a[0], rect[0]),
+        std::max(a[1], rect[1]),
+        std::min(b[0], rect[2]),
+        std::min(b[1], rect[3])
+    };
+    if (cut[0] >= cut[2] || cut[1] >= cut[3]) return std::nullopt;
 
-    draw_triangle(tip.first, tip.second, left_p.first, left_p.second, notch.first, notch.second, {0.98f, 0.98f, 0.98f, 1.0f});
-    draw_triangle(tip.first, tip.second, notch.first, notch.second, right_p.first, right_p.second, {0.98f, 0.98f, 0.98f, 1.0f});
-
-    if (show_coords) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "X:%.1f Y:%.1f Z:%.1f", state.player_pos.x, state.player_pos.y, state.player_pos.z);
-        draw_text(cx - 70.0f, cy + R + 12.0f, buf, 1.1f, {0.85f, 0.88f, 0.92f, 0.90f});
-    }
+    return std::make_pair(
+        cut,
+        std::array<float, 4>{
+            (cut[0] - a[0]) / (b[0] - a[0]),
+            (cut[1] - a[1]) / (b[1] - a[1]),
+            (cut[2] - a[0]) / (b[0] - a[0]),
+            (cut[3] - a[1]) / (b[1] - a[1])
+        }
+    );
 }
 
-void Hud::render_speedometer(int screen_w, int screen_h, const HudState& state) const {
-    if (!state.in_vehicle) return;
+void Hud::render(
+    int screen_w, int screen_h,
+    const Vec3& at, float heading,
+    uint32_t hour,
+    std::optional<float> speed,
+    const std::vector<Car>& cars
+) const {
+    if (screen_w <= 0 || screen_h <= 0) return;
 
-    float cx = static_cast<float>(screen_w) - 120.0f;
-    float cy = static_cast<float>(screen_h) - 105.0f;
-    float R = 68.0f;
-
-    draw_circle(cx, cy, R + 6.0f, 40, {0.05f, 0.06f, 0.08f, 0.92f});
-    draw_circle_outline(cx, cy, R + 0.5f, 2.0f, 40, {0.24f, 0.28f, 0.35f, 0.85f});
-
-    draw_arc(cx, cy, R - 13.0f, R - 3.0f, 135.0f, 405.0f, 36, {0.12f, 0.14f, 0.18f, 0.75f});
-
-    float speed_kmh = std::abs(state.vehicle_speed) * 3.6f;
-    float speed_norm = std::clamp(speed_kmh / 220.0f, 0.0f, 1.0f);
-
-    Color4f arc_col;
-    if (speed_norm < 0.45f) {
-        float t = speed_norm / 0.45f;
-        arc_col = {0.20f + 0.50f * t, 0.85f + 0.10f * t, 0.35f - 0.25f * t, 0.95f};
-    } else if (speed_norm < 0.80f) {
-        float t = (speed_norm - 0.45f) / 0.35f;
-        arc_col = {0.70f + 0.30f * t, 0.95f - 0.35f * t, 0.10f, 0.95f};
-    } else {
-        arc_col = {1.0f, 0.22f, 0.15f, 0.98f};
-    }
-
-    if (speed_norm > 0.005f) {
-        draw_arc(cx, cy, R - 13.0f, R - 3.0f, 135.0f, 135.0f + 270.0f * speed_norm, 36, arc_col);
-    }
-
-    char spd_str[16];
-    std::snprintf(spd_str, sizeof(spd_str), "%d", static_cast<int>(std::round(speed_kmh)));
-    float sw = text_width(spd_str, 2.2f);
-    draw_text(cx - sw * 0.5f, cy - 14.0f, spd_str, 2.2f, {0.98f, 0.98f, 1.0f, 1.0f});
-    draw_text(cx - 15.0f, cy + 6.0f, "KM/H", 1.0f, {0.65f, 0.70f, 0.78f, 0.85f});
-
-    char gear_str[16];
-    if (state.vehicle_gear == 0) {
-        std::snprintf(gear_str, sizeof(gear_str), "GEAR: R");
-    } else {
-        std::snprintf(gear_str, sizeof(gear_str), "GEAR: %u", state.vehicle_gear);
-    }
-    float gw = text_width(gear_str, 1.1f);
-    draw_text(cx - gw * 0.5f, cy + 20.0f, gear_str, 1.1f, {0.92f, 0.90f, 0.40f, 0.95f});
-
-    if (state.handbrake) {
-        draw_rect(cx - 36.0f, cy + 34.0f, 72.0f, 13.0f, {0.85f, 0.15f, 0.12f, 0.88f});
-        draw_text(cx - 30.0f, cy + 36.0f, "BRAKE", 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-    } else if (state.headlights) {
-        draw_rect(cx - 36.0f, cy + 34.0f, 72.0f, 13.0f, {0.18f, 0.55f, 0.85f, 0.88f});
-        draw_text(cx - 32.0f, cy + 36.0f, "LIGHTS", 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
-    }
-}
-
-void Hud::render_status_bars(int screen_w, int screen_h, const HudState& state) const {
-    (void)screen_h;
-    float rx = static_cast<float>(screen_w) - 150.0f;
-    float ry = 42.0f;
-    float bar_w = 120.0f;
-    float bar_h = 10.0f;
-
-    draw_rect(rx - 2.0f, ry - 2.0f, bar_w + 4.0f, bar_h + 4.0f, {0.05f, 0.05f, 0.06f, 0.85f});
-    draw_rect(rx, ry, bar_w, bar_h, {0.35f, 0.08f, 0.08f, 0.80f});
-    float hp_ratio = std::clamp(state.player_health / 100.0f, 0.0f, 1.0f);
-    if (hp_ratio > 0.0f) {
-        draw_rect(rx, ry, bar_w * hp_ratio, bar_h, {0.88f, 0.15f, 0.12f, 0.95f});
-    }
-    draw_rect_outline(rx - 1.0f, ry - 1.0f, bar_w + 2.0f, bar_h + 2.0f, 1.0f, {0.85f, 0.88f, 0.92f, 0.90f});
-
-    if (state.player_armor > 0.0f) {
-        ry += 14.0f;
-        draw_rect(rx - 2.0f, ry - 2.0f, bar_w + 4.0f, bar_h + 4.0f, {0.05f, 0.05f, 0.06f, 0.85f});
-        draw_rect(rx, ry, bar_w, bar_h, {0.20f, 0.22f, 0.25f, 0.80f});
-        float arm_ratio = std::clamp(state.player_armor / 100.0f, 0.0f, 1.0f);
-        draw_rect(rx, ry, bar_w * arm_ratio, bar_h, {0.90f, 0.92f, 0.96f, 0.95f});
-        draw_rect_outline(rx - 1.0f, ry - 1.0f, bar_w + 2.0f, bar_h + 2.0f, 1.0f, {0.85f, 0.88f, 0.92f, 0.90f});
-    }
-
-    if (state.in_vehicle) {
-        ry += 14.0f;
-        draw_rect(rx - 2.0f, ry - 2.0f, bar_w + 4.0f, bar_h + 4.0f, {0.05f, 0.05f, 0.06f, 0.85f});
-        draw_rect(rx, ry, bar_w, bar_h, {0.08f, 0.25f, 0.12f, 0.80f});
-        float veh_ratio = std::clamp(state.vehicle_health / std::max(1.0f, state.vehicle_max_health), 0.0f, 1.0f);
-        draw_rect(rx, ry, bar_w * veh_ratio, bar_h, {0.20f, 0.85f, 0.35f, 0.95f});
-        draw_rect_outline(rx - 1.0f, ry - 1.0f, bar_w + 2.0f, bar_h + 2.0f, 1.0f, {0.85f, 0.88f, 0.92f, 0.90f});
-    }
-}
-
-void Hud::render_clock_and_stats(int screen_w, int screen_h, const HudState& state) const {
-    (void)screen_h;
-    if (show_clock) {
-        int h = static_cast<int>(state.time_hours) % 24;
-        if (h < 0) h += 24;
-        int m = static_cast<int>((state.time_hours - std::floor(state.time_hours)) * 60.0f);
-        m = std::clamp(m, 0, 59);
-
-        char clk[16];
-        std::snprintf(clk, sizeof(clk), "%02d:%02d", h, m);
-        float cw = text_width(clk, 2.2f);
-        draw_text(static_cast<float>(screen_w) - 150.0f + (120.0f - cw) * 0.5f, 16.0f, clk, 2.2f, {0.95f, 0.95f, 0.98f, 0.98f});
-    }
-
-    char fps_str[24];
-    std::snprintf(fps_str, sizeof(fps_str), "FPS: %d", static_cast<int>(std::round(state.fps)));
-    draw_text(16.0f, 16.0f, fps_str, 1.2f, {0.85f, 0.90f, 0.95f, 0.85f});
-}
-
-void Hud::render(int screen_w, int screen_h, const HudState& state) const {
-    if (!visible || screen_w <= 0 || screen_h <= 0) return;
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_FOG);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
-    glOrtho(0.0, static_cast<double>(screen_w), static_cast<double>(screen_h), 0.0, -1.0, 1.0);
+    float wf = static_cast<float>(screen_w);
+    float hf = static_cast<float>(screen_h);
+    glOrtho(0.0, static_cast<double>(wf), static_cast<double>(hf), 0.0, -1.0, 1.0);
 
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
     glLoadIdentity();
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_LIGHTING);
-    glDisable(GL_TEXTURE_2D);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_FOG);
-    glShadeModel(GL_SMOOTH);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    float s = std::clamp(hf / 720.0f, 0.55f, 2.0f);
 
-    if (show_radar) {
-        render_radar(screen_w, screen_h, state);
+    auto text = [&](size_t font_id, std::string_view val, float x, float y, float size, std::array<uint8_t, 4> color) {
+        for (const auto& q : font.layout(font_id, val, x, y, size * s)) {
+            auto it = textures.find(q.texture);
+            uint32_t t = (it != textures.end()) ? it->second : 0;
+            float v = q.v0 * 1.25f;
+            std::array<float, 4> uv = {q.u0, v, q.u1, v + 40.0f / 512.0f};
+            float bottom = q.y1;
+            hud_quad({q.x0 + 2.0f * s, q.y0 + 2.0f * s, q.x1 + 2.0f * s, bottom + 2.0f * s}, uv, t, {0, 0, 0, color[3]});
+            hud_quad({q.x0, q.y0, q.x1, bottom}, uv, t, color);
+        }
+    };
+
+    std::array<uint8_t, 4> white = {255, 255, 255, 255};
+
+    char time_buf[16];
+    std::snprintf(time_buf, sizeof(time_buf), "%02u:%02u", hour, std::min(minute, 59u));
+    text(1, time_buf, wf - 210.0f * s, 20.0f * s, 0.9f, white);
+
+    char money_buf[16];
+    std::snprintf(money_buf, sizeof(money_buf), "$%08u", money);
+    text(1, money_buf, wf - 290.0f * s, 104.0f * s, 0.8f, {90, 190, 105, 255});
+
+    uint32_t icon = weapon_icon;
+    if (icon == 0) {
+        auto it = textures.find("fist");
+        if (it != textures.end()) icon = it->second;
     }
-    if (show_speedo) {
-        render_speedometer(screen_w, screen_h, state);
+    hud_quad({wf - 105.0f * s, 25.0f * s, wf - 25.0f * s, 105.0f * s}, {0.0f, 0.0f, 1.0f, 1.0f}, icon, white);
+
+    if (!ammo.empty()) {
+        text(1, ammo, wf - 150.0f * s, 118.0f * s, 0.55f, white);
     }
-    if (show_status) {
-        render_status_bars(screen_w, screen_h, state);
+
+    glDisable(GL_TEXTURE_2D);
+    for (size_t i = 0; i < 6; ++i) {
+        float sx = wf - (220.0f - static_cast<float>(i) * 32.0f) * s;
+        float sy = 165.0f * s;
+        std::array<uint8_t, 4> star_col = (i < stars) ? std::array<uint8_t, 4>{240, 190, 55, 255} : std::array<uint8_t, 4>{45, 45, 45, 180};
+        glColor4ub(star_col[0], star_col[1], star_col[2], star_col[3]);
+        glBegin(GL_TRIANGLES);
+        for (int k = 0; k < 10; ++k) {
+            float a1 = static_cast<float>(k) * 3.14159265f / 5.0f - 1.5707963f;
+            float a2 = static_cast<float>((k + 1) % 10) * 3.14159265f / 5.0f - 1.5707963f;
+            float r1 = (k % 2 == 0) ? 12.0f * s : 5.0f * s;
+            float r2 = ((k + 1) % 2 == 0) ? 12.0f * s : 5.0f * s;
+            glVertex2f(sx, sy);
+            glVertex2f(sx + std::cos(a1) * r1, sy + std::sin(a1) * r1);
+            glVertex2f(sx + std::cos(a2) * r2, sy + std::sin(a2) * r2);
+        }
+        glEnd();
     }
-    render_clock_and_stats(screen_w, screen_h, state);
+
+    const std::tuple<float, float, std::array<uint8_t, 4>> bars[] = {
+        {65.0f, armour, {235, 235, 235, 255}},
+        {87.0f, health, {190, 45, 45, 255}}
+    };
+    for (const auto& [offset, val, col] : bars) {
+        float bx = wf - 280.0f * s;
+        float by = offset * s;
+        hud_quad({bx - 3.0f * s, by - 3.0f * s, bx + 150.0f * s, by + 15.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {0, 0, 0, 255});
+        float fill_w = 147.0f * s * std::clamp(val, 0.0f, 100.0f) / 100.0f;
+        hud_quad({bx, by, bx + fill_w, by + 12.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, col);
+    }
+
+    if (stamina < 0.99f || swimming) {
+        float val = swimming ? breath : stamina;
+        const char* lbl = swimming ? "BREATH" : "STAMINA";
+        std::array<uint8_t, 4> col = swimming ? std::array<uint8_t, 4>{65, 155, 230, 255} : std::array<uint8_t, 4>{230, 190, 70, 255};
+        float bx = wf - 280.0f * s;
+        float by = 194.0f * s;
+        hud_quad({bx - 3.0f * s, by - 3.0f * s, bx + 150.0f * s, by + 13.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {0, 0, 0, 255});
+        hud_quad({bx, by, bx + 147.0f * s * std::clamp(val, 0.0f, 1.0f), by + 10.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, col);
+        text(1, lbl, bx, by + 18.0f * s, 0.4f, white);
+    }
+
+    auto map_fn = [&](std::array<float, 4> rect, Vec2 center, float span) {
+        hud_quad(rect, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {65, 100, 115, 255});
+        for (size_t i = 0; i < radar.size(); ++i) {
+            if (radar[i] != 0) {
+                if (auto t = tile(i, center, span, rect)) {
+                    hud_quad(t->first, t->second, radar[i], white);
+                }
+            }
+        }
+        auto point = [&](const Vec3& p) -> std::array<float, 2> {
+            return {
+                rect[0] + ((p.x - center.x) / span + 0.5f) * (rect[2] - rect[0]),
+                rect[1] + ((center.y - p.y) / span + 0.5f) * (rect[3] - rect[1])
+            };
+        };
+        for (const auto& c : cars) {
+            auto p = point(c.pos);
+            if (p[0] > rect[0] + 3.0f && p[0] < rect[2] - 3.0f && p[1] > rect[1] + 3.0f && p[1] < rect[3] - 3.0f) {
+                hud_quad({p[0] - 2.0f * s, p[1] - 2.0f * s, p[0] + 2.0f * s, p[1] + 2.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {240, 200, 70, 255});
+            }
+        }
+        for (const auto& b : blips) {
+            auto q = point(b.pos);
+            if (q[0] < rect[0] + 4.0f || q[0] > rect[2] - 4.0f || q[1] < rect[1] + 4.0f || q[1] > rect[3] - 4.0f) continue;
+            if (b.icon != 0) {
+                hud_quad({q[0] - 7.0f * s, q[1] - 7.0f * s, q[0] + 7.0f * s, q[1] + 7.0f * s}, {0.0f, 0.0f, 1.0f, 1.0f}, b.icon, white);
+            } else {
+                hud_quad({q[0] - 3.5f * s, q[1] - 3.5f * s, q[0] + 3.5f * s, q[1] + 3.5f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {0, 0, 0, 255});
+                hud_quad({q[0] - 2.5f * s, q[1] - 2.5f * s, q[0] + 2.5f * s, q[1] + 2.5f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, b.color);
+            }
+        }
+        auto p = point(at);
+        if (p[0] >= rect[0] && p[0] <= rect[2] && p[1] >= rect[1] && p[1] <= rect[3]) {
+            glDisable(GL_TEXTURE_2D);
+            glColor4ub(255, 255, 255, 255);
+            glBegin(GL_TRIANGLES);
+            const std::pair<float, float> pts[3] = {{9.0f, 0.0f}, {-5.0f, 5.0f}, {-5.0f, -5.0f}};
+            float cos_h = std::cos(heading);
+            float sin_h = std::sin(heading);
+            for (const auto& [along, side] : pts) {
+                glVertex2f(
+                    p[0] + s * (cos_h * along - sin_h * side),
+                    p[1] - s * (sin_h * along + cos_h * side)
+                );
+            }
+            glEnd();
+        }
+    };
+
+    std::array<float, 4> radar_rect = {25.0f * s, hf - 190.0f * s, 190.0f * s, hf - 25.0f * s};
+    hud_quad({radar_rect[0] - 4.0f * s, radar_rect[1] - 4.0f * s, radar_rect[2] + 4.0f * s, radar_rect[3] + 4.0f * s}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {0, 0, 0, 255});
+    map_fn(radar_rect, {at.x, at.y}, speed.has_value() ? 450.0f : 300.0f);
+    text(1, "N", radar_rect[0] + 75.0f * s, radar_rect[1] + 4.0f * s, 0.45f, white);
+
+    if (!fps_text.empty()) {
+        text(1, fps_text, 12.0f * s, 10.0f * s, 0.5f, {120, 255, 120, 255});
+    }
+
+    if (speed.has_value()) {
+        char spd_buf[32];
+        std::snprintf(spd_buf, sizeof(spd_buf), "%03u KM/H", static_cast<uint32_t>(std::abs(*speed) * 3.6f));
+        text(1, spd_buf, 25.0f * s, hf - 225.0f * s, 0.65f, white);
+    }
+
+    if (hint_time > 0.0f) {
+        text(1, hint, 220.0f * s, hf - 60.0f * s, 0.5f, white);
+    }
+
+    if (map) {
+        hud_quad({0.0f, 0.0f, wf, hf}, {0.0f, 0.0f, 0.0f, 0.0f}, 0, {7, 12, 20, 150});
+        float size = std::min(hf - 110.0f * s, wf - 60.0f * s);
+        map_fn({(wf - size) * 0.5f, 40.0f * s, (wf + size) * 0.5f, 40.0f * s + size}, {0.0f, 0.0f}, 6000.0f);
+        text(1, "SAN ANDREAS   M / ESC TO RETURN", 30.0f * s, hf - 45.0f * s, 0.65f, white);
+    }
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_TEXTURE_2D);
     glEnable(GL_CULL_FACE);
     glDisable(GL_BLEND);
-    glShadeModel(GL_FLAT);
 
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
-
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
-
     glMatrixMode(GL_MODELVIEW);
 }
 

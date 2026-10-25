@@ -158,8 +158,12 @@ int run_viewer(World& world) {
     if (auto g = phys.ground(world, p_gw, 50.0f)) p_gw.z = *g + 0.8f;
     veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, -1, -1);
 
+    std::cout << "[HUD] Loading authentic GTA SA fonts, icons, and 144 radar tiles...\n";
     Hud hud;
-    hud.init(world, gpu);
+    if (auto loaded_hud = Hud::load(world, gpu)) {
+        hud = std::move(*loaded_hud);
+        std::cout << "[+] HUD ready: fonts loaded, " << hud.radar.size() << " radar tiles decoded\n";
+    }
 
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
@@ -369,7 +373,10 @@ int run_viewer(World& world) {
             }
         }
         if (keys.pressed(VK_F7)) {
-            hud.visible = !hud.visible;
+            hud.paused = !hud.paused;
+        }
+        if (keys.pressed('M')) {
+            hud.map = !hud.map;
         }
 
         if (time_advancing) {
@@ -587,42 +594,29 @@ int run_viewer(World& world) {
             weather_sys.render_rain(cam_pos, dt);
         }
 
-        HudState hud_state;
+        Vec3 at = cam_pos;
+        float heading = cam_yaw;
+        std::optional<float> speed_opt;
         if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
             const auto& c = veh_mgr.cars[*driving_car];
-            hud_state.player_pos = c.pos;
-            hud_state.player_yaw = c.yaw;
-            hud_state.in_vehicle = true;
-            hud_state.vehicle_speed = c.speed;
-            hud_state.vehicle_gear = c.current_gear;
-            hud_state.handbrake = is_key_down(VK_SPACE);
-            hud_state.headlights = c.headlights_active;
-            hud_state.vehicle_health = 1000.0f;
-            hud_state.vehicle_max_health = 1000.0f;
+            at = c.pos;
+            heading = c.yaw;
+            speed_opt = c.speed;
         } else if (walking_mode) {
-            hud_state.player_pos = walker.feet;
-            hud_state.player_yaw = cam_yaw;
-            hud_state.in_vehicle = false;
-        } else {
-            hud_state.player_pos = cam_pos;
-            hud_state.player_yaw = cam_yaw;
-            hud_state.in_vehicle = false;
-        }
-        hud_state.cam_yaw = cam_yaw;
-        hud_state.player_health = 100.0f;
-        hud_state.player_armor = 100.0f;
-        hud_state.time_hours = game_time;
-        hud_state.fps = current_fps;
-
-        for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
-            if (driving_car.has_value() && *driving_car == i) continue;
-            HudBlip b;
-            b.pos = veh_mgr.cars[i].pos;
-            b.color = {0.95f, 0.85f, 0.20f, 0.95f};
-            hud_state.blips.push_back(b);
+            at = walker.feet;
+            heading = cam_yaw;
         }
 
-        hud.render(s_client_w, s_client_h, hud_state);
+        uint32_t hour = static_cast<uint32_t>(game_time) % 24;
+        hud.minute = static_cast<uint32_t>((game_time - std::floor(game_time)) * 60.0f);
+        char fps_buf[24];
+        std::snprintf(fps_buf, sizeof(fps_buf), "FPS: %d", static_cast<int>(std::round(current_fps)));
+        hud.fps_text = fps_buf;
+        hud.update(dt);
+
+        if (!hud.paused) {
+            hud.render(s_client_w, s_client_h, at, heading, hour, speed_opt, veh_mgr.cars);
+        }
 
         SwapBuffers(hdc);
 

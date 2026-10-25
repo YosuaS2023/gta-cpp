@@ -2,78 +2,67 @@
 #include "math.hpp"
 #include "gl.hpp"
 #include "world.hpp"
+#include "car.hpp"
+#include "hudfont.hpp"
 #include <string>
 #include <vector>
-#include <cstdint>
+#include <array>
+#include <unordered_map>
+#include <optional>
 
 namespace sa {
 
-struct Color4f {
-    float r = 1.0f;
-    float g = 1.0f;
-    float b = 1.0f;
-    float a = 1.0f;
-};
-
 struct HudBlip {
     Vec3 pos{0.0f, 0.0f, 0.0f};
-    Color4f color{1.0f, 0.9f, 0.2f, 1.0f};
-    float size = 5.0f;
-    int shape = 0;
-};
-
-struct HudState {
-    Vec3 player_pos{0.0f, 0.0f, 0.0f};
-    float player_yaw = 0.0f;
-    float cam_yaw = 0.0f;
-
-    bool in_vehicle = false;
-    float vehicle_speed = 0.0f;
-    uint32_t vehicle_gear = 1;
-    float vehicle_health = 1000.0f;
-    float vehicle_max_health = 1000.0f;
-    bool handbrake = false;
-    bool headlights = false;
-
-    float player_health = 100.0f;
-    float player_armor = 100.0f;
-
-    float time_hours = 12.0f;
-    float fps = 60.0f;
-
-    std::vector<HudBlip> blips;
+    std::array<uint8_t, 4> color{240, 200, 70, 255};
+    uint32_t icon = 0;
 };
 
 class Hud {
 public:
-    bool visible = true;
-    bool show_radar = true;
-    bool show_speedo = true;
-    bool show_status = true;
-    bool show_clock = true;
-    bool show_coords = true;
+    HudFont font;
+    std::unordered_map<std::string, uint32_t> textures;
+    std::vector<uint32_t> radar;
+    float health = 100.0f;
+    float armour = 0.0f;
+    uint32_t money = 350;
+    bool paused = false;
+    bool map = false;
+    uint32_t stars = 0;
+    uint32_t minute = 0;
+    uint32_t weapon_icon = 0;
+    std::string ammo;
+    bool aiming = false;
+    std::string hint = "WASD move   SHIFT sprint   SPACE jump   C crouch   F vehicle   M map";
+    float hint_time = 12.0f;
+    std::string fps_text;
+    float stamina = 1.0f;
+    float breath = 1.0f;
+    bool swimming = false;
+    std::vector<HudBlip> blips;
 
     Hud();
 
-    void init(World& world, GlGpu& gpu);
-    void render(int screen_w, int screen_h, const HudState& state) const;
+    static std::optional<Hud> load(World& world, GlGpu& gpu);
 
-    static void draw_rect(float x, float y, float w, float h, const Color4f& col);
-    static void draw_rect_outline(float x, float y, float w, float h, float thickness, const Color4f& col);
-    static void draw_circle(float cx, float cy, float r, int segments, const Color4f& col);
-    static void draw_circle_outline(float cx, float cy, float r, float thickness, int segments, const Color4f& col);
-    static void draw_arc(float cx, float cy, float r_in, float r_out, float start_deg, float end_deg, int segments, const Color4f& col);
-    static void draw_triangle(float x1, float y1, float x2, float y2, float x3, float y3, const Color4f& col);
-    static void draw_text(float x, float y, const std::string& text, float scale, const Color4f& col);
-    static float text_width(const std::string& text, float scale);
+    void message(std::string_view text);
+    void damage(float amount, bool use_armour);
+    void update(float dt);
 
-private:
-    uint32_t m_radar_disc_tex = 0;
+    void render(
+        int screen_w, int screen_h,
+        const Vec3& at, float heading,
+        uint32_t hour,
+        std::optional<float> speed,
+        const std::vector<Car>& cars
+    ) const;
 
-    void render_radar(int screen_w, int screen_h, const HudState& state) const;
-    void render_speedometer(int screen_w, int screen_h, const HudState& state) const;
-    void render_status_bars(int screen_w, int screen_h, const HudState& state) const;
-    void render_clock_and_stats(int screen_w, int screen_h, const HudState& state) const;
+    static std::optional<std::pair<std::array<float, 4>, std::array<float, 4>>> tile(
+        size_t i,
+        Vec2 center,
+        float span,
+        std::array<float, 4> rect
+    );
 };
 
 }

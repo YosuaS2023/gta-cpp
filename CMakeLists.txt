@@ -37,6 +37,7 @@ add_library(sa_core STATIC
     src/timecyc.cpp
     src/weather.cpp
     src/tire_fx.cpp
+    src/hudfont.cpp
     src/hud.cpp
 )
 
