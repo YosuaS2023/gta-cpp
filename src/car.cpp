@@ -1,5 +1,6 @@
 #include "sa/car.hpp"
 #include "sa/dat.hpp"
+#include "sa/gl.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <fstream>
@@ -13,6 +14,17 @@ static std::string read_file_string(const std::filesystem::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f.is_open()) return "";
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+static std::vector<uint8_t> read_binary_file(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) return {};
+    f.seekg(0, std::ios::end);
+    size_t sz = static_cast<size_t>(f.tellg());
+    f.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buf(sz);
+    f.read(reinterpret_cast<char*>(buf.data()), sz);
+    return buf;
 }
 
 static bool str_iequals(std::string_view a, std::string_view b) {
@@ -53,24 +65,29 @@ Vec3 Car::up() const {
 }
 
 Mat4 Car::matrix() const {
-    float cy = std::cos(yaw), sy = std::sin(yaw);
+    float a = yaw - (3.14159265f * 0.5f);
+    float ca = std::cos(a), sa = std::sin(a);
     float cp = std::cos(pitch), sp = std::sin(pitch);
     float cr = std::cos(roll), sr = std::sin(roll);
 
+    Vec3 x{ca * cr - sa * sp * sr, sa * cr + ca * sp * sr, -cp * sr};
+    Vec3 y{-sa * cp, ca * cp, sp};
+    Vec3 z{ca * sr + sa * sp * cr, sa * sr - ca * sp * cr, cp * cr};
+
     Mat4 m;
-    m.m[0] = cy * cp;
-    m.m[1] = sy * cp;
-    m.m[2] = sp;
+    m.m[0] = x.x;
+    m.m[1] = x.y;
+    m.m[2] = x.z;
     m.m[3] = 0.0f;
 
-    m.m[4] = -sy * cr + cy * sp * sr;
-    m.m[5] = cy * cr + sy * sp * sr;
-    m.m[6] = -cp * sr;
+    m.m[4] = y.x;
+    m.m[5] = y.y;
+    m.m[6] = y.z;
     m.m[7] = 0.0f;
 
-    m.m[8] = sy * sr + cy * sp * cr;
-    m.m[9] = -cy * sr + sy * sp * cr;
-    m.m[10] = cp * cr;
+    m.m[8] = z.x;
+    m.m[9] = z.y;
+    m.m[10] = z.z;
     m.m[11] = 0.0f;
 
     m.m[12] = pos.x;
@@ -187,10 +204,21 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         yaw_rate = (speed / wheelbase) * std::tan(steer);
         if (handbrake && std::abs(speed) > 3.0f) {
             yaw_rate += steer * 1.5f;
+            lateral_speed += steer * speed * 0.4f * dt;
         }
         yaw += yaw_rate * dt;
 
-        float target_z = avg_ground_z + model.half.z * 0.7f;
+        float wheel_ground_offset = 0.55f;
+        if (!model.wheels.empty()) {
+            float min_wheel_bottom = 0.0f;
+            for (const auto& w : model.wheels) {
+                float bottom = w.pos.z - model.radius_at(w.pos);
+                if (bottom < min_wheel_bottom) min_wheel_bottom = bottom;
+            }
+            wheel_ground_offset = -min_wheel_bottom;
+        }
+
+        float target_z = avg_ground_z + wheel_ground_offset;
         if (pos.z < target_z) {
             pos.z += (target_z - pos.z) * std::min(1.0f, 15.0f * dt);
             vertical_speed = 0.0f;
@@ -265,8 +293,14 @@ void Car::render() const {
                 glRotatef(wheel_rotations[i] * (180.0f / 3.14159265f), 1.0f, 0.0f, 0.0f);
             }
 
-            if (!w.is_left) {
-                glRotatef(180.0f, 0.0f, 0.0f, 1.0f);
+            if (w.is_left) {
+                glScalef(-1.0f, 1.0f, 1.0f);
+            }
+
+            float rad = model.radius_at(w.pos);
+            float scale = (model.wheel_radius > 0.001f) ? (rad / model.wheel_radius) : 1.0f;
+            if (std::abs(scale - 1.0f) > 0.01f) {
+                glScalef(scale, scale, scale);
             }
 
             glCallList(model.wheel_list);
@@ -277,7 +311,7 @@ void Car::render() const {
     glPopMatrix();
 }
 
-VehicleManager VehicleManager::load(const World& world) {
+VehicleManager VehicleManager::load(World& world, GlGpu& gpu) {
     VehicleManager mgr;
     if (auto p = resolve_path(world.root, "data/vehicles.ide")) {
         mgr.defs = parse_vehicles_ide(read_file_string(*p));
@@ -288,36 +322,59 @@ VehicleManager VehicleManager::load(const World& world) {
     if (auto p = resolve_path(world.root, "data/carcols.dat")) {
         mgr.carcols = parse_carcols(read_file_string(*p));
     }
+    if (auto p = resolve_path(world.root, "models/generic/vehicle.txd")) {
+        auto buf = read_binary_file(*p);
+        if (!buf.empty()) {
+            if (auto images = parse_txd(buf)) {
+                for (const auto& img : *images) {
+                    mgr.m_generic_textures[to_lower(img.name)] = gpu.texture(img);
+                }
+            }
+        }
+    }
+    if (mgr.m_generic_textures.empty()) {
+        if (auto d = world.read_file("vehicle.txd")) {
+            if (auto images = parse_txd(*d)) {
+                for (const auto& img : *images) {
+                    mgr.m_generic_textures[to_lower(img.name)] = gpu.texture(img);
+                }
+            }
+        }
+    }
     return mgr;
 }
 
 uint32_t VehicleManager::get_or_load_texture(World& world, GlGpu& gpu, const std::string& txd_name, const std::string& tex_name) {
-    std::string key = to_lower(txd_name) + ":" + to_lower(tex_name);
-    auto it = m_textures.find(key);
-    if (it != m_textures.end()) return it->second;
+    std::string txd_low = to_lower(txd_name);
+    std::string tex_low = to_lower(tex_name);
 
-    auto load_from = [&](const std::string& file) -> std::optional<uint32_t> {
-        auto d = world.read_file(file);
-        if (!d) return std::nullopt;
-        auto images = parse_txd(*d);
-        if (!images) return std::nullopt;
-        for (const auto& img : *images) {
-            if (str_iequals(img.name, tex_name)) {
-                uint32_t handle = gpu.texture(img);
-                return handle;
-            }
+    auto txd_it = m_txd_cache.find(txd_low);
+    if (txd_it != m_txd_cache.end()) {
+        auto tex_it = txd_it->second.find(tex_low);
+        if (tex_it != txd_it->second.end()) {
+            return tex_it->second;
         }
-        return std::nullopt;
-    };
-
-    if (auto h = load_from(txd_name + ".txd")) {
-        m_textures[key] = *h;
-        return *h;
+    } else {
+        auto d = world.read_file(txd_name + ".txd");
+        if (d) {
+            auto images = parse_txd(*d);
+            if (images) {
+                for (const auto& img : *images) {
+                    m_txd_cache[txd_low][to_lower(img.name)] = gpu.texture(img);
+                }
+            }
+        } else {
+            m_txd_cache[txd_low] = {};
+        }
+        auto tex_it = m_txd_cache[txd_low].find(tex_low);
+        if (tex_it != m_txd_cache[txd_low].end()) {
+            return tex_it->second;
+        }
     }
 
-    if (auto h = load_from("vehicle.txd")) {
-        m_textures[key] = *h;
-        return *h;
+    auto gen_it = m_generic_textures.find(tex_low);
+    if (gen_it != m_generic_textures.end()) {
+        return gen_it->second;
     }
 
     return gpu.white_texture();
@@ -431,7 +488,7 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
         if (fn.rfind("wheel_", 0) == 0 && (fn.find("_dummy") != std::string::npos || fn == "wheel_front" || fn == "wheel_rear")) {
             if (fn.find("_m") == std::string::npos) {
                 Vec3 w_pos{f.second[3][0], f.second[3][1], f.second[3][2]};
-                bool is_left = (fn.find("_l") != std::string::npos);
+                bool is_left = (fn.find("_l") != std::string::npos) || (w_pos.x < -0.1f);
                 wheels.push_back({w_pos, is_left});
             }
         }
@@ -540,10 +597,12 @@ void VehicleManager::step(const Phys& phys, const World& world, float dt) {
     }
 }
 
-void VehicleManager::render() const {
+void VehicleManager::render(float ambient) const {
+    setup_vehicle_lighting(ambient);
     for (const auto& car : cars) {
         car.render();
     }
+    end_vehicle_lighting();
 }
 
 }

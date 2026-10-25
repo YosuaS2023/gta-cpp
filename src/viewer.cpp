@@ -136,7 +136,7 @@ int run_viewer(World& world) {
     }
 
     std::cout << "[Vehicles] Loading vehicle definitions, handling, and colors...\n";
-    VehicleManager veh_mgr = VehicleManager::load(world);
+    VehicleManager veh_mgr = VehicleManager::load(world, gpu);
     std::cout << "[+] VehicleManager ready: " << veh_mgr.defs.size() << " models, "
               << veh_mgr.handling_table.size() << " handlings, "
               << veh_mgr.carcols.colours.size() << " palette entries\n\n";
@@ -149,13 +149,16 @@ int run_viewer(World& world) {
     if (auto g = phys.ground(world, p_gw, 50.0f)) p_gw.z = *g + 0.8f;
     veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, 1, 1);
 
-    Vec3 cam_pos{2495.0f, -1685.0f, 40.0f};
+    Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
+    if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
+
+    Vec3 cam_pos = spawn_pos;
     float cam_yaw = 0.0f;
-    float cam_pitch = -0.1f;
+    float cam_pitch = -0.15f;
     float fov_y = 65.0f * (3.14159265f / 180.0f);
 
-    bool walking_mode = false;
-    Walker walker(cam_pos);
+    bool walking_mode = true;
+    Walker walker(spawn_pos);
     std::optional<size_t> driving_car;
 
     KeyTracker keys;
@@ -282,6 +285,8 @@ int run_viewer(World& world) {
                 if (best_car.has_value()) {
                     driving_car = best_car;
                     walking_mode = false;
+                    cam_yaw = veh_mgr.cars[*best_car].yaw;
+                    cam_pitch = -0.15f;
                 }
             }
         }
@@ -328,6 +333,18 @@ int run_viewer(World& world) {
             bool handbrake = is_key_down(VK_SPACE);
 
             car.step(phys, world, throttle, steer_in, handbrake, dt);
+
+            if (std::abs(car.speed) > 1.0f) {
+                float diff = car.yaw - cam_yaw;
+                constexpr float pi = 3.14159265f;
+                constexpr float tau = 2.0f * pi;
+                while (diff > pi) diff -= tau;
+                while (diff < -pi) diff += tau;
+                cam_yaw += diff * std::min(1.0f, 3.0f * dt);
+                cam_pitch += (-0.18f - cam_pitch) * std::min(1.0f, 2.0f * dt);
+            }
+
+            view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 
             Vec3 pivot{car.pos.x, car.pos.y, car.pos.z + 1.2f};
             float wanted_dist = 6.0f;
@@ -445,7 +462,7 @@ int run_viewer(World& world) {
             glLoadMatrixf(view_mat.data());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
-            veh_mgr.render();
+            veh_mgr.render(0.38f);
         }
 
         if (!driving_car.has_value() && walking_mode && cj) {

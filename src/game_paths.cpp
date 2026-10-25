@@ -48,6 +48,16 @@ std::optional<fs::path> find_game_root(std::optional<std::string_view> hint) {
         }
     }
 
+    const fs::path candidates[] = {
+        "C:\\GTA SA\\Polos - Copy",
+        "C:\\Program Files (x86)\\Rockstar Games\\GTA San Andreas",
+        "C:\\Program Files\\Rockstar Games\\GTA San Andreas",
+        "D:\\GTA San Andreas"
+    };
+    for (const auto& candidate : candidates) {
+        if (is_valid_sa_root(candidate)) return candidate;
+    }
+
     return std::nullopt;
 }
 

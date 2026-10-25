@@ -216,6 +216,32 @@ uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& 
     return list;
 }
 
+static std::pair<std::array<float, 4>, std::array<float, 4>> vehicle_material_terms(Color4 color, const std::array<float, 3>& surface) {
+    auto term = [&](float strength) -> std::array<float, 4> {
+        float s = std::isfinite(strength) ? std::max(0.0f, strength) : 1.0f;
+        return {
+            (color[0] / 255.0f) * s,
+            (color[1] / 255.0f) * s,
+            (color[2] / 255.0f) * s,
+            color[3] / 255.0f
+        };
+    };
+    return {term(surface[0]), term(surface[2])};
+}
+
+static Vec3 triangle_normal(const Geometry& g, uint32_t i0, uint32_t i1, uint32_t i2) {
+    if (i0 >= g.pos.size() || i1 >= g.pos.size() || i2 >= g.pos.size()) return {0.0f, 0.0f, 1.0f};
+    const auto& a = g.pos[i0];
+    const auto& b = g.pos[i1];
+    const auto& c = g.pos[i2];
+    Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z};
+    Vec3 v{c.x - a.x, c.y - a.y, c.z - a.z};
+    Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+    float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    if (len > 1e-8f) return {n.x / len, n.y / len, n.z / len};
+    return {0.0f, 0.0f, 1.0f};
+}
+
 uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint32_t>>& tex) {
     uint32_t list = glGenLists(1);
     if (list == 0) return 0;
@@ -223,37 +249,46 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
 
     for (size_t gi = 0; gi < m.geoms.size(); ++gi) {
         const auto& g = m.geoms[gi];
-        const auto& g_tex = (gi < tex.size()) ? tex[gi] : std::vector<uint32_t>{};
+        const auto& gt = (gi < tex.size()) ? tex[gi] : std::vector<uint32_t>{};
 
         for (size_t mi = 0; mi < g.parts.size(); ++mi) {
             const auto& part = g.parts[mi];
             if (part.empty()) continue;
 
             const auto& mat = g.materials[mi];
-            uint32_t t = (mi < g_tex.size() && g_tex[mi] != 0) ? g_tex[mi] : m_white;
+            Color4 color = g.modulate ? mat.color : Color4{255, 255, 255, 255};
+            auto [amb, diff] = vehicle_material_terms(color, mat.surface);
+            glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, amb.data());
+            glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, diff.data());
+
+            uint32_t t = (mi < gt.size() && gt[mi] != 0) ? gt[mi] : m_white;
             glBindTexture(GL_TEXTURE_2D, t);
 
             glBegin(GL_TRIANGLES);
-            for (uint32_t idx : part) {
-                size_t i = idx;
-                if (i >= g.pos.size()) continue;
+            for (size_t tri = 0; tri + 2 < part.size(); tri += 3) {
+                uint32_t idx0 = part[tri];
+                uint32_t idx1 = part[tri + 1];
+                uint32_t idx2 = part[tri + 2];
+                Vec3 fallback = triangle_normal(g, idx0, idx1, idx2);
 
-                Color4 color = mat.color;
-                if (i < g.color.size()) {
-                    const auto& pre = g.color[i];
-                    color[0] = static_cast<uint8_t>((static_cast<uint32_t>(pre[0]) * color[0]) / 255);
-                    color[1] = static_cast<uint8_t>((static_cast<uint32_t>(pre[1]) * color[1]) / 255);
-                    color[2] = static_cast<uint8_t>((static_cast<uint32_t>(pre[2]) * color[2]) / 255);
-                }
-                glColor4ub(color[0], color[1], color[2], color[3]);
+                for (uint32_t idx : {idx0, idx1, idx2}) {
+                    size_t i = idx;
+                    if (i >= g.pos.size()) continue;
 
-                if (i < g.normal.size()) {
-                    glNormal3f(g.normal[i].x, g.normal[i].y, g.normal[i].z);
+                    Color4 pre = (i < g.color.size()) ? g.color[i] : Color4{255, 255, 255, 255};
+                    uint8_t cr = static_cast<uint8_t>((static_cast<uint32_t>(pre[0]) * color[0]) / 255);
+                    uint8_t cg = static_cast<uint8_t>((static_cast<uint32_t>(pre[1]) * color[1]) / 255);
+                    uint8_t cb = static_cast<uint8_t>((static_cast<uint32_t>(pre[2]) * color[2]) / 255);
+                    glColor4ub(cr, cg, cb, color[3]);
+
+                    Vec3 n = (i < g.normal.size()) ? g.normal[i] : fallback;
+                    glNormal3f(n.x, n.y, n.z);
+
+                    if (i < g.uv.size()) {
+                        glTexCoord2f(g.uv[i].x, g.uv[i].y);
+                    }
+                    glVertex3f(g.pos[i].x, g.pos[i].y, g.pos[i].z);
                 }
-                if (i < g.uv.size()) {
-                    glTexCoord2f(g.uv[i].x, g.uv[i].y);
-                }
-                glVertex3f(g.pos[i].x, g.pos[i].y, g.pos[i].z);
             }
             glEnd();
         }
@@ -261,6 +296,42 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
 
     glEndList();
     return list;
+}
+
+void setup_vehicle_lighting(float ambient) {
+    glEnable(GL_LIGHTING);
+    glEnable(GL_COLOR_MATERIAL);
+    glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+    glEnable(GL_NORMALIZE);
+    glShadeModel(GL_SMOOTH);
+
+    float amb[4] = {0.6f + ambient, 0.6f + ambient, 0.6f + ambient, 1.0f};
+    glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
+
+    float sun_pos[4] = {0.45f, 0.35f, 0.82f, 0.0f};
+    float diff[4] = {0.4f, 0.4f, 0.4f, 1.0f};
+    float zero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glLightfv(GL_LIGHT0, GL_POSITION, sun_pos);
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, diff);
+    glLightfv(GL_LIGHT0, GL_AMBIENT, zero);
+    glEnable(GL_LIGHT0);
+
+    float spec[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, spec);
+}
+
+void end_vehicle_lighting() {
+    glDisable(GL_LIGHT0);
+    glDisable(GL_NORMALIZE);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_COLOR_MATERIAL);
+    glShadeModel(GL_FLAT);
+
+    float one[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float zero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, one);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, zero);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
 void GlGpu::free_model(uint32_t h) {

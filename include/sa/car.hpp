@@ -90,7 +90,7 @@ public:
     CarCols carcols;
     std::vector<Car> cars;
 
-    static VehicleManager load(const World& world);
+    static VehicleManager load(World& world, GlGpu& gpu);
 
     std::optional<size_t> spawn(
         World& world,
@@ -103,10 +103,11 @@ public:
     );
 
     void step(const Phys& phys, const World& world, float dt);
-    void render() const;
+    void render(float ambient = 0.38f) const;
 
 private:
-    std::unordered_map<std::string, uint32_t> m_textures;
+    std::unordered_map<std::string, uint32_t> m_generic_textures;
+    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> m_txd_cache;
     std::unordered_map<std::string, CarModel> m_model_cache;
 
     uint32_t get_or_load_texture(World& world, GlGpu& gpu, const std::string& txd_name, const std::string& tex_name);

@@ -32,6 +32,8 @@ private:
 
 Mat4 projection_matrix(float fov_y, float aspect, float near_z, float far_z);
 void view_matrix(const Vec3& eye, float yaw, float pitch, Mat4& out_view, Vec3& out_fwd, Vec3& out_right, Vec3& out_up);
+void setup_vehicle_lighting(float ambient);
+void end_vehicle_lighting();
 
 void render_frame(
     int width, int height,
