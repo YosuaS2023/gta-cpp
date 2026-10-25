@@ -692,11 +692,16 @@ int main() {
         car.step(phys, world, 1.0f, 0.5f, false, dt);
         assert(car.speed > 0.0f);
         assert(car.steer > 0.0f);
+        assert(car.current_gear >= 1);
 
         float prev_speed = car.speed;
         car.step(phys, world, -1.0f, 0.0f, false, dt);
         assert(car.speed < prev_speed);
         (void)prev_speed;
+
+        car.speed = -1.0f;
+        car.step(phys, world, -1.0f, 0.0f, false, dt);
+        assert(car.current_gear == 0);
 
         std::cout << "  ✓ arcade car physics step, acceleration, steering lock, and braking passed\n";
     }

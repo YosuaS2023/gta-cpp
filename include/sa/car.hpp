@@ -72,6 +72,10 @@ public:
     std::array<bool, 4> wheel_contacts = {true, true, true, true};
     std::array<float, 4> door_angles = {0.0f, 0.0f, 0.0f, 0.0f};
 
+    uint32_t current_gear = 1;
+    float raw_steer = 0.0f;
+    float engine_inertia_val = 0.5f;
+
     SuspensionState susp_state;
 
     Vec3 forward() const;

@@ -503,7 +503,13 @@ int run_viewer(World& world) {
             if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
                 const auto& car = veh_mgr.cars[*driving_car];
                 float kmh = std::abs(car.speed) * 3.6f;
-                swprintf_s(mode_str, L"DRIVE: %hs (%.0f km/h)", car.name.c_str(), kmh);
+                const char* g_str = (car.current_gear == 0) ? "R" :
+                                    (car.current_gear == 1) ? "1" :
+                                    (car.current_gear == 2) ? "2" :
+                                    (car.current_gear == 3) ? "3" :
+                                    (car.current_gear == 4) ? "4" :
+                                    (car.current_gear == 5) ? "5" : "6";
+                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h)", car.name.c_str(), g_str, kmh);
             } else if (walking_mode) {
                 if (cj) {
                     swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());
