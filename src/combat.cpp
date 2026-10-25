@@ -461,6 +461,16 @@ Vec3 Combat::muzzle_position(const Vec3& hand, float yaw, float pitch) const {
     };
 }
 
+void Combat::spawn_shell(const Vec3& muzzle, const Vec3& aim, const Vec3& right, const Vec3& up, uint8_t type) {
+    Vec3 shell_pos = muzzle - aim * 0.15f + right * 0.08f + up * 0.05f;
+    Vec3 shell_vel = right * (2.2f + (rand_uniform() + 0.5f) * 0.8f) +
+                     up * (1.6f + (rand_uniform() + 0.5f) * 0.6f) -
+                     aim * (0.3f + (rand_uniform() + 0.5f) * 0.3f);
+    Vec3 shell_rot{(rand_uniform() + 0.5f) * 6.28f, (rand_uniform() + 0.5f) * 6.28f, 0.0f};
+    Vec3 rot_vel{rand_uniform() * 25.0f, rand_uniform() * 25.0f, rand_uniform() * 25.0f};
+    shells.push_back(ShellCasing{shell_pos, shell_vel, shell_rot, rot_vel, 2.5f, type});
+}
+
 std::optional<std::string> Combat::fire(
     const Phys& phys,
     const World& world,
@@ -468,7 +478,9 @@ std::optional<std::string> Combat::fire(
     const Vec3& muzzle,
     const Vec3& aim,
     bool held,
-    bool pressed
+    bool pressed,
+    const std::optional<Vec3>& right_dir,
+    const std::optional<Vec3>& up_dir
 ) {
     if (cooldown > 0.0f || reload > 0.0f) return std::nullopt;
     if (!std::isfinite(muzzle.x) || !std::isfinite(muzzle.y) || !std::isfinite(muzzle.z) ||
@@ -518,6 +530,11 @@ std::optional<std::string> Combat::fire(
         Vec3 hit_pt{muzzle.x + d.x * end, muzzle.y + d.y * end, muzzle.z + d.z * end};
         if (w.model_id >= 0) {
             effects.push_back(Effect{0, muzzle, hit_pt, 0.06f});
+            for (int k = 0; k < 6; ++k) {
+                Vec3 spark_v = -1.0f * d + Vec3{rand_uniform() * 1.5f, rand_uniform() * 1.5f, rand_uniform() * 1.5f + 0.5f};
+                effects.push_back(Effect{4, hit_pt, spark_v, 0.22f + (rand_uniform() + 0.5f) * 0.12f});
+            }
+            effects.push_back(Effect{3, hit_pt, Vec3{0.0f, 0.0f, 0.0f}, 0.35f});
         }
 
         if (hit_car.has_value()) {
@@ -535,6 +552,17 @@ std::optional<std::string> Combat::fire(
 
     if (w.model_id >= 0) {
         effects.push_back(Effect{1, muzzle, aim, 0.05f});
+        if (w.clip > 0) {
+            Vec3 r = right_dir.value_or(Vec3{1.0f, 0.0f, 0.0f});
+            Vec3 u = up_dir.value_or(Vec3{0.0f, 0.0f, 1.0f});
+            uint8_t stype = 0;
+            if (w.name.find("SHOTGUN") != std::string::npos || w.name == "SAWNOFF" || w.name == "SPAS12") {
+                stype = 1;
+            } else if (w.name == "M4" || w.name == "AK47" || w.name == "SNIPERRIFLE" || w.name == "COUNTRYRIFLE") {
+                stype = 2;
+            }
+            spawn_shell(muzzle, aim, r, u, stype);
+        }
     }
 
     return msg;
@@ -564,6 +592,17 @@ void Combat::update(std::vector<Car>& cars, float dt) {
     }
 
     cooldown = std::max(0.0f, cooldown - dt);
+    for (auto& s : shells) {
+        s.pos += s.vel * dt;
+        s.vel.z -= 11.0f * dt;
+        s.rot += s.rot_vel * dt;
+        s.t -= dt;
+    }
+    shells.erase(
+        std::remove_if(shells.begin(), shells.end(), [](const ShellCasing& s) { return s.t <= 0.0f; }),
+        shells.end()
+    );
+
     for (auto& e : effects) e.t -= dt;
     effects.erase(
         std::remove_if(effects.begin(), effects.end(), [](const Effect& e) { return e.t <= 0.0f; }),
@@ -643,9 +682,52 @@ void Combat::draw(const std::optional<Mat4>& hand, const Vec3& right, const Vec3
             glVertex3f(e.a.x, e.a.y, e.a.z);
             glColor4ub(255, 200, 120, 40);
             glVertex3f(e.b.x, e.b.y, e.b.z);
+        } else if (e.kind == 4) {
+            float age = 0.34f - e.t;
+            Vec3 cur = e.a + e.b * (age * 5.0f) + Vec3{0.0f, 0.0f, -4.9f * age * age};
+            Vec3 prev = cur - e.b * (0.04f * 5.0f);
+            uint8_t alpha = static_cast<uint8_t>(std::clamp(e.t / 0.34f * 255.0f, 0.0f, 255.0f));
+            glColor4ub(255, 220, 80, alpha);
+            glVertex3f(cur.x, cur.y, cur.z);
+            glColor4ub(255, 130, 20, 0);
+            glVertex3f(prev.x, prev.y, prev.z);
         }
     }
     glEnd();
+
+    if (!shells.empty()) {
+        glDisable(GL_TEXTURE_2D);
+        for (const auto& s : shells) {
+            glPushMatrix();
+            glTranslatef(s.pos.x, s.pos.y, s.pos.z);
+            glRotatef(s.rot.x * 57.29578f, 1.0f, 0.0f, 0.0f);
+            glRotatef(s.rot.y * 57.29578f, 0.0f, 1.0f, 0.0f);
+            glRotatef(s.rot.z * 57.29578f, 0.0f, 0.0f, 1.0f);
+
+            float sx = 0.012f, sy = 0.035f, sz = 0.012f;
+            if (s.type == 1) {
+                glColor4ub(210, 40, 30, 255);
+                sx = 0.018f; sy = 0.05f; sz = 0.018f;
+            } else if (s.type == 2) {
+                glColor4ub(235, 195, 70, 255);
+                sx = 0.015f; sy = 0.045f; sz = 0.015f;
+            } else {
+                glColor4ub(220, 185, 60, 255);
+            }
+
+            glBegin(GL_QUADS);
+            glVertex3f(-sx,  sy, -sz); glVertex3f( sx,  sy, -sz);
+            glVertex3f( sx,  sy,  sz); glVertex3f(-sx,  sy,  sz);
+            glVertex3f(-sx, -sy, -sz); glVertex3f( sx, -sy, -sz);
+            glVertex3f( sx, -sy,  sz); glVertex3f(-sx, -sy,  sz);
+            glVertex3f(-sx, -sy,  sz); glVertex3f( sx, -sy,  sz);
+            glVertex3f( sx,  sy,  sz); glVertex3f(-sx,  sy,  sz);
+            glVertex3f(-sx, -sy, -sz); glVertex3f(-sx,  sy, -sz);
+            glVertex3f( sx,  sy, -sz); glVertex3f( sx, -sy, -sz);
+            glEnd();
+            glPopMatrix();
+        }
+    }
 
     if (flash_tex != 0) {
         glEnable(GL_TEXTURE_2D);
@@ -654,12 +736,20 @@ void Combat::draw(const std::optional<Mat4>& hand, const Vec3& right, const Vec3
 
     glBegin(GL_QUADS);
     for (const auto& e : effects) {
-        if (e.kind == 0) continue;
+        if (e.kind == 0 || e.kind == 4) continue;
         float size = 0.35f;
         uint8_t cr = 255, cg = 220, cb = 140, ca = 255;
+        Vec3 r_quad = right;
+        Vec3 u_quad = up;
+
         if (e.kind == 1) {
             size = 0.35f;
             cr = 255; cg = 220; cb = 140; ca = 255;
+            float angle = std::fmod(e.a.x * 37.0f + e.a.y * 73.0f, 6.28318f);
+            float cos_a = std::cos(angle);
+            float sin_a = std::sin(angle);
+            r_quad = right * cos_a + up * sin_a;
+            u_quad = -1.0f * right * sin_a + up * cos_a;
         } else if (e.kind == 2) {
             size = 2.0f + (1.2f - e.t) * 9.0f;
             cr = 255;
@@ -687,9 +777,9 @@ void Combat::draw(const std::optional<Mat4>& hand, const Vec3& right, const Vec3
         for (auto& pt : coords) {
             glTexCoord2f(pt[0], pt[1]);
             glVertex3f(
-                c.x + (right.x * pt[2] + up.x * pt[3]) * size,
-                c.y + (right.y * pt[2] + up.y * pt[3]) * size,
-                c.z + (right.z * pt[2] + up.z * pt[3]) * size
+                c.x + (r_quad.x * pt[2] + u_quad.x * pt[3]) * size,
+                c.y + (r_quad.y * pt[2] + u_quad.y * pt[3]) * size,
+                c.z + (r_quad.z * pt[2] + u_quad.z * pt[3]) * size
             );
         }
     }

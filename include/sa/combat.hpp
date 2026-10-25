@@ -34,10 +34,19 @@ std::vector<Weapon> parse_weapons(std::string_view text);
 std::unordered_map<int32_t, std::pair<std::string, std::string>> parse_weapon_models(std::string_view default_ide_text);
 
 struct Effect {
-    uint8_t kind{0};
+    uint8_t kind{0}; // 0 = tracer, 1 = flash, 2 = explosion, 3 = smoke, 4 = spark
     Vec3 a{0.0f, 0.0f, 0.0f};
     Vec3 b{0.0f, 0.0f, 0.0f};
     float t{0.0f};
+};
+
+struct ShellCasing {
+    Vec3 pos{0.0f, 0.0f, 0.0f};
+    Vec3 vel{0.0f, 0.0f, 0.0f};
+    Vec3 rot{0.0f, 0.0f, 0.0f};
+    Vec3 rot_vel{0.0f, 0.0f, 0.0f};
+    float t{2.5f};
+    uint8_t type{0}; // 0 = pistol/smg, 1 = shotgun, 2 = rifle
 };
 
 struct Explosion {
@@ -64,6 +73,7 @@ public:
     float cooldown{0.0f};
     float reload{0.0f};
     std::vector<Effect> effects;
+    std::vector<ShellCasing> shells;
     uint32_t shots{0};
     std::vector<size_t> destroyed;
     uint32_t seed{12345};
@@ -88,6 +98,8 @@ public:
     Vec3 muzzle_from_matrix(const Mat4& m) const;
     Vec3 muzzle_position(const Vec3& hand, float yaw, float pitch) const;
 
+    void spawn_shell(const Vec3& muzzle, const Vec3& aim, const Vec3& right, const Vec3& up, uint8_t type);
+
     std::optional<std::string> fire(
         const Phys& phys,
         const World& world,
@@ -95,7 +107,9 @@ public:
         const Vec3& muzzle,
         const Vec3& aim,
         bool held,
-        bool pressed
+        bool pressed,
+        const std::optional<Vec3>& right_dir = std::nullopt,
+        const std::optional<Vec3>& up_dir = std::nullopt
     );
 
     void update(std::vector<class Car>& cars, float dt);

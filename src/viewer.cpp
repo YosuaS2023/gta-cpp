@@ -197,6 +197,7 @@ int run_viewer(World& world) {
     float cam_dist = 3.5f;
 
     bool walking_mode = true;
+    float screen_shake = 0.0f;
     Walker walker(spawn_pos);
     std::optional<size_t> driving_car;
 
@@ -586,7 +587,13 @@ int run_viewer(World& world) {
                 pivot.y + cam_dir.y * cam_dist,
                 pivot.z + cam_dir.z * cam_dist
             };
-            view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
+            float shake_pitch = 0.0f, shake_yaw = 0.0f;
+            if (screen_shake > 1e-4f) {
+                screen_shake = std::max(0.0f, screen_shake - 2.5f * dt);
+                shake_pitch = (static_cast<float>(rand() % 100) / 100.0f - 0.5f) * screen_shake;
+                shake_yaw = (static_cast<float>(rand() % 100) / 100.0f - 0.5f) * screen_shake;
+            }
+            view_matrix(cam_pos, cam_yaw + shake_yaw, cam_pitch + shake_pitch, view_mat, fwd, right, up);
         } else {
             audio.set_vehicle(std::nullopt);
             audio.set_engine_state(std::nullopt);
@@ -664,7 +671,7 @@ int run_viewer(World& world) {
                 std::string cur_weap_name = combat.weapon().name;
                 uint32_t ammo_before = combat.ammo[combat.owned[combat.current]];
 
-                if (auto fire_msg = combat.fire(phys, world, veh_mgr.cars, muzzle, dir, fire_held, fire_pressed)) {
+                if (auto fire_msg = combat.fire(phys, world, veh_mgr.cars, muzzle, dir, fire_held, fire_pressed, right, up)) {
                     hud.message(fire_msg->c_str());
                 }
 
@@ -676,7 +683,53 @@ int run_viewer(World& world) {
 
                 if (combat.shots != before_shots) {
                     audio.play(gun_sfx(cur_weap_name), 0.9f);
-                    if (cj) cj->heading = cam_yaw;
+                    if (cj) {
+                        cj->heading = cam_yaw;
+                        cj->trigger_fire_recoil(combat.weapon().model_id, walker.crouched);
+                    }
+                    float kick = (cur_weap_name == "DEAGLE" || cur_weap_name.find("SHOTGUN") != std::string::npos) ? 0.035f : 0.015f;
+                    cam_pitch += kick * 0.35f;
+                    screen_shake = std::min(0.07f, screen_shake + kick);
+                }
+            } else {
+                static int s_combo = 0;
+                static float s_combo_t = 0.0f;
+                static float s_punch_cd = 0.0f;
+                s_combo_t = std::max(0.0f, s_combo_t - dt);
+                s_punch_cd = std::max(0.0f, s_punch_cd - dt);
+
+                if (fire_pressed && s_punch_cd <= 0.0f) {
+                    s_combo = (s_combo_t > 0.0f) ? (s_combo % 3 + 1) : 1;
+                    s_combo_t = 0.9f;
+                    s_punch_cd = (s_combo == 3) ? 0.6f : 0.35f;
+                    audio.play_at(Sfx::Pistol, walker.feet, cam_pos, 10.0f, 0.3f);
+
+                    const char* fight_keys[3] = {"fight1", "fight2", "fight3"};
+                    if (combat.weapon().name == "BASEBALLBAT") {
+                        fight_keys[0] = "bat1"; fight_keys[1] = "bat2"; fight_keys[2] = "bat3";
+                    } else if (combat.weapon().name == "KNIFE") {
+                        fight_keys[0] = "knife1"; fight_keys[1] = "knife2"; fight_keys[2] = "knife3";
+                    } else if (combat.weapon().name == "KATANA") {
+                        fight_keys[0] = "sword1"; fight_keys[1] = "sword2"; fight_keys[2] = "sword3";
+                    } else if (combat.weapon().name == "CHAINSAW") {
+                        fight_keys[0] = "csaw1"; fight_keys[1] = "csaw2"; fight_keys[2] = "csaw3";
+                    }
+                    if (cj) {
+                        cj->heading = cam_yaw;
+                        cj->act(fight_keys[s_combo - 1]);
+                    }
+
+                    Vec3 punch_pt = walker.feet + Vec3{0.0f, 0.0f, 0.8f} + fwd * 1.4f;
+                    for (auto& c : veh_mgr.cars) {
+                        float dx = c.pos.x - punch_pt.x;
+                        float dy = c.pos.y - punch_pt.y;
+                        float dz = c.pos.z - punch_pt.z;
+                        if (dx * dx + dy * dy + dz * dz < 4.0f && c.health > 0.0f) {
+                            c.health = std::max(0.0f, c.health - combat.weapon().damage * 1.5f);
+                            combat.effects.push_back(Effect{4, punch_pt, Vec3{0.0f, 0.0f, 1.8f}, 0.25f});
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -686,6 +739,7 @@ int run_viewer(World& world) {
         for (const auto& exp : combat.take_explosions()) {
             audio.play_at(Sfx::Explosion, exp.pos, cam_pos, 450.0f);
             hud.damage(exp.damage_at(phys, world, walking_mode ? walker.feet : cam_pos), true);
+            screen_shake = std::min(0.12f, screen_shake + 0.07f);
         }
 
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));

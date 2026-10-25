@@ -54,6 +54,9 @@ public:
     std::optional<std::string> aim_overlay;
     float aim_time = 0.2f;
     float aim_pitch = 0.0f;
+    std::unordered_map<int32_t, std::array<float, 2>> gun_loop_starts;
+    float recoil_timer = 0.0f;
+    float recoil_duration = 0.0f;
 
     static std::optional<Cj> load(const std::filesystem::path& root, GlGpu& gpu);
 
@@ -68,6 +71,7 @@ public:
 
     void aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt);
     void aim_pose(float f, float r, float dt);
+    void trigger_fire_recoil(int32_t model_id, bool crouched, float custom_duration = 0.22f);
     std::optional<AimRotation> handgun_adjustment() const;
     std::optional<Mat4> hand_model_matrix() const;
     std::optional<Mat4> weapon_matrix(Vec3 feet) const;

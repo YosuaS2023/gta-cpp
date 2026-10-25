@@ -180,6 +180,89 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     find_anim("fall", {"FALL_glide"});
     find_anim("fall_land", {"FALL_land"});
 
+    find_anim("aim", {"Gun_stand"});
+    find_anim("gun_fwd", {"GunMove_FWD"});
+    find_anim("gun_bwd", {"GunMove_BWD"});
+    find_anim("gun_l", {"GunMove_L"});
+    find_anim("gun_r", {"GunMove_R"});
+    find_anim("fight1", {"FightA_1"});
+    find_anim("fight2", {"FightA_2"});
+    find_anim("fight3", {"FightA_3"});
+    find_anim("fightg", {"FightA_G"});
+    find_anim("hit", {"HIT_front"});
+
+    auto anim_img_path = resolve_path(root, "anim/anim.img");
+    if (anim_img_path) {
+        if (auto archive = ImgArchive::open(*anim_img_path)) {
+            struct IfpLoad {
+                const char* file;
+                const char* key;
+                const char* anim_name;
+            };
+            static const IfpLoad s_anim_loads[] = {
+                {"colt45.ifp", "aim_handgun", "colt45_fire_2hands"},
+                {"colt45.ifp", "duck_handgun", "colt45_crouchfire"},
+                {"silenced.ifp", "aim_silenced", "Silence_fire"},
+                {"silenced.ifp", "duck_silenced", "SilenceCrouchFire"},
+                {"python.ifp", "aim_deagle", "python_fire"},
+                {"python.ifp", "duck_deagle", "python_crouchfire"},
+                {"shotgun.ifp", "aim_shotgun", "shotgun_fire"},
+                {"shotgun.ifp", "duck_shotgun", "shotgun_crouchfire"},
+                {"buddy.ifp", "aim_buddy", "buddy_fire"},
+                {"buddy.ifp", "duck_buddy", "buddy_crouchfire"},
+                {"uzi.ifp", "aim_uzi", "UZI_fire"},
+                {"uzi.ifp", "duck_uzi", "UZI_crouchfire"},
+                {"rifle.ifp", "aim_rifle", "RIFLE_fire"},
+                {"rifle.ifp", "duck_rifle", "RIFLE_crouchfire"},
+                {"baseball.ifp", "bat1", "Bat_1"},
+                {"baseball.ifp", "bat2", "Bat_2"},
+                {"baseball.ifp", "bat3", "Bat_3"},
+                {"knife.ifp", "knife1", "knife_1"},
+                {"knife.ifp", "knife2", "knife_2"},
+                {"knife.ifp", "knife3", "knife_3"},
+                {"sword.ifp", "sword1", "sword_1"},
+                {"sword.ifp", "sword2", "sword_2"},
+                {"sword.ifp", "sword3", "sword_3"},
+                {"chainsaw.ifp", "csaw1", "CSAW_1"},
+                {"chainsaw.ifp", "csaw2", "CSAW_2"},
+                {"chainsaw.ifp", "csaw3", "CSAW_3"}
+            };
+            for (const auto& item : s_anim_loads) {
+                if (auto bytes = archive->read(item.file)) {
+                    if (auto ifp_pkg = parse_ifp(*bytes)) {
+                        for (const auto& a : ifp_pkg->animations) {
+                            if (str_iequals(a.name, item.anim_name)) {
+                                clips[item.key] = a;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    std::unordered_map<int32_t, std::array<float, 2>> gun_loop_starts;
+    auto weapon_dat_path = resolve_path(root, "data/weapon.dat");
+    if (weapon_dat_path) {
+        std::ifstream f(*weapon_dat_path);
+        std::string line;
+        while (std::getline(f, line)) {
+            std::istringstream ls{line};
+            std::vector<std::string> fields;
+            std::string tok;
+            while (ls >> tok) fields.push_back(tok);
+            if (fields.size() > 23 && fields[0] == "$" && fields[14] == "1") {
+                try {
+                    int32_t model = std::stoi(fields[5]);
+                    float stand = std::stof(fields[18]);
+                    float duck = std::stof(fields[21]);
+                    gun_loop_starts[model] = {stand / 30.0f, duck / 30.0f};
+                } catch (...) {}
+            }
+        }
+    }
+
     const char* driving_keys[] = {
         "car_lsit", "car_sit_weak", "car_sit_pro", "drive_l", "drive_r", "drive_lo_l", "drive_lo_r",
         "drive_l_weak", "drive_r_weak", "drive_l_pro", "drive_r_pro", "car_lb", "car_lb_weak", "car_lb_pro",
@@ -214,6 +297,7 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     cj.bind_xy = bind_xy;
     cj.blend_t = MOVE_BLEND_TIME;
     cj.gait = "idle";
+    cj.gun_loop_starts = std::move(gun_loop_starts);
 
     return cj;
 }
@@ -358,6 +442,8 @@ void Cj::reset_pose() {
     aim_overlay = std::nullopt;
     aim_time = 0.2f;
     aim_pitch = 0.0f;
+    recoil_timer = 0.0f;
+    recoil_duration = 0.0f;
 }
 
 size_t Cj::footstep_events_since(std::string_view previous_clip, float previous_time) const {
@@ -412,6 +498,13 @@ void Cj::aim_pose(float f, float r, float dt) {
     t = motion_t;
 }
 
+void Cj::trigger_fire_recoil(int32_t model_id, bool crouched, float custom_duration) {
+    (void)model_id;
+    (void)crouched;
+    recoil_timer = (custom_duration > 0.0f) ? custom_duration : 0.22f;
+    recoil_duration = recoil_timer;
+}
+
 void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt) {
     const char* key = "aim";
     switch (model) {
@@ -445,7 +538,20 @@ void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float
     } else {
         aim_overlay = std::nullopt;
     }
-    aim_time = 0.2f;
+
+    float base_aim_time = 0.2f;
+    auto loop_it = gun_loop_starts.find(model);
+    if (loop_it != gun_loop_starts.end()) {
+        base_aim_time = loop_it->second[crouched ? 1 : 0];
+    }
+
+    if (recoil_timer > 0.0f) {
+        recoil_timer = std::max(0.0f, recoil_timer - dt);
+        float progress = 1.0f - (recoil_timer / std::max(1e-4f, recoil_duration));
+        aim_time = base_aim_time + progress * 0.28f;
+    } else {
+        aim_time = base_aim_time;
+    }
 }
 
 std::optional<AimRotation> Cj::handgun_adjustment() const {

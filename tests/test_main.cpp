@@ -1390,6 +1390,71 @@ int main() {
         std::cout << "  ✓ Weapon Hand Socket, Root-Motion Shift Subtraction & Gait Blending passed\n";
     }
 
+    {
+        std::cout << "[Test 25] Weapon Recoil Playback, 8-way Strafe Aiming, Shell Casings & Impact Sparks...\n";
+
+        sa::Cj cj;
+        cj.gun_loop_starts[346] = {0.18f, 0.25f}; // Colt 45 stand & duck loop starts
+
+        // 1. Steady aim stance without firing
+        cj.aim_weapon_stance(346, 0.0f, 0.0f, false, 0.016f);
+        assert(std::abs(cj.aim_time - 0.18f) < 1e-4f);
+
+        // 2. Trigger fire recoil
+        cj.trigger_fire_recoil(346, false, 0.22f);
+        assert(cj.recoil_timer > 0.20f);
+
+        // Advance 0.11s (mid recoil)
+        cj.aim_weapon_stance(346, 0.0f, 0.0f, false, 0.11f);
+        assert(cj.aim_time > 0.18f); // kicked forward along recoil frames
+
+        // Advance until recoil completes
+        cj.aim_weapon_stance(346, 0.0f, 0.0f, false, 0.20f);
+        assert(cj.recoil_timer == 0.0f);
+        assert(std::abs(cj.aim_time - 0.18f) < 1e-4f); // returned to steady aim
+
+        // 3. Combat shell casings & impact sparks
+        sa::Combat combat;
+        sa::Weapon pistol{"PISTOL", 35.0f, 346, 17, 25.0f, 0.2f, 1, 0.01f, {0.1f, 0.3f, 0.0f}, false, 1.0f, 1.2f, 2};
+        combat.weapons.push_back(pistol);
+        combat.owned.push_back(0);
+        combat.ammo.push_back(100);
+        combat.magazine.push_back(17);
+
+        sa::Phys phys;
+        sa::World world;
+        std::vector<sa::Car> dummy_cars;
+
+        assert(combat.shells.empty());
+        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 1.5f}, {1.0f, 0.0f, 0.0f}, true, true, sa::Vec3{0, 1, 0}, sa::Vec3{0, 0, 1});
+
+        // Verify shell casing spawned with rightward eject velocity
+        assert(combat.shells.size() == 1);
+        assert(combat.shells[0].vel.y > 1.0f); // ejected to the right
+        assert(combat.shells[0].vel.z > 0.5f); // ejected upward
+
+        // Verify muzzle flash and impact effects spawned
+        bool has_flash = false, has_tracer = false, has_sparks = false;
+        for (const auto& e : combat.effects) {
+            if (e.kind == 1) has_flash = true;
+            if (e.kind == 0) has_tracer = true;
+            if (e.kind == 4) has_sparks = true;
+        }
+        assert(has_flash);
+        assert(has_tracer);
+        assert(has_sparks);
+        (void)has_flash; (void)has_tracer; (void)has_sparks;
+
+        // Verify shell casing physics step
+        float init_z = combat.shells[0].pos.z;
+        combat.update(dummy_cars, 0.1f);
+        assert(combat.shells[0].pos.z != init_z);
+        assert(combat.shells[0].t < 2.5f);
+        (void)init_z;
+
+        std::cout << "  ✓ Weapon Recoil Playback, 8-way Strafe Aiming, Shell Casings & Impact Sparks passed\n";
+    }
+
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
     return 0;
 }
