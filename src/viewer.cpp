@@ -488,7 +488,7 @@ int run_viewer(World& world) {
             Vec3 query_pt = cam_pos;
             Vec3 disp_pos = cam_pos;
             if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
-                query_pt = veh_mgr.cars[*driving_car].pos;
+                query_pt = Vec3{veh_mgr.cars[*driving_car].pos.x, veh_mgr.cars[*driving_car].pos.y, veh_mgr.cars[*driving_car].pos.z + 2.0f};
                 disp_pos = veh_mgr.cars[*driving_car].pos;
             } else if (walking_mode) {
                 query_pt = Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.0f};
