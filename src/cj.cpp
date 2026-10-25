@@ -190,6 +190,9 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     find_anim("fight3", {"FightA_3"});
     find_anim("fightg", {"FightA_G"});
     find_anim("hit", {"HIT_front"});
+    find_anim("swim", {"Swim_Tread", "Swim_Breast"});
+    find_anim("swim_idle", {"Swim_Tread"});
+    find_anim("swim_under", {"Swim_Under"});
 
     auto anim_img_path = resolve_path(root, "anim/anim.img");
     if (anim_img_path) {
@@ -225,7 +228,10 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
                 {"sword.ifp", "sword3", "sword_3"},
                 {"chainsaw.ifp", "csaw1", "CSAW_1"},
                 {"chainsaw.ifp", "csaw2", "CSAW_2"},
-                {"chainsaw.ifp", "csaw3", "CSAW_3"}
+                {"chainsaw.ifp", "csaw3", "CSAW_3"},
+                {"swim.ifp", "swim", "Swim_Breast"},
+                {"swim.ifp", "swim_idle", "Swim_Tread"},
+                {"swim.ifp", "swim_under", "Swim_Under"}
             };
             for (const auto& item : s_anim_loads) {
                 if (auto bytes = archive->read(item.file)) {
@@ -424,6 +430,22 @@ void Cj::movement_pose_with_depth(bool crouched, bool airborne, bool swimming, b
     }
 
     auto it = clips.find(key);
+    if (it == clips.end() && swimming) {
+        if (clips.find("swim_idle") != clips.end()) {
+            key = "swim_idle";
+            it = clips.find(key);
+        } else if (clips.find("swim") != clips.end()) {
+            key = "swim";
+            it = clips.find(key);
+        } else if (clips.find(gait) != clips.end()) {
+            key = gait;
+            it = clips.find(key);
+        } else if (clips.find("idle") != clips.end()) {
+            key = "idle";
+            it = clips.find(key);
+        }
+    }
+
     if (it != clips.end()) {
         float anim_duration = it->second.duration();
         if (anim_duration > 0.0f) {

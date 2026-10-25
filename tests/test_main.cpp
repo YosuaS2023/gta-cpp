@@ -1622,7 +1622,7 @@ int main() {
         assert(is_traffic_light("vgsstriptlights1"));
         assert(!is_traffic_light("infernus"));
 
-        // 7. CJ swimming animation clip selection
+        // 7. CJ swimming animation clip selection and fallback
         Cj cj;
         cj.clips["swim"] = Animation{};
         cj.clips["swim_under"] = Animation{};
@@ -1631,6 +1631,25 @@ int main() {
         assert(cj.clip == "swim");
         cj.movement_pose_with_depth(false, false, true, true, 0.05f);
         assert(cj.clip == "swim_under");
+
+        // Test fallback when specific clip is missing
+        cj.clips.erase("swim_under");
+        cj.movement_pose_with_depth(false, false, true, true, 0.05f);
+        assert(cj.clip == "swim_idle");
+
+        // Verify authentic CJ loads swimming clips from game files if present
+        for (const char* dir : candidate_dirs) {
+            if (std::filesystem::exists(std::filesystem::path(dir) / "anim" / "ped.ifp")) {
+                GlGpu dummy_gpu;
+                if (auto real_cj = Cj::load(dir, dummy_gpu)) {
+                    assert(real_cj->clips.contains("swim"));
+                    assert(real_cj->clips.contains("swim_idle"));
+                    std::cout << "  ✓ Authentic CJ loaded: " << real_cj->clips.size()
+                              << " clips (including swim and swim_idle)\n";
+                    break;
+                }
+            }
+        }
 
         std::cout << "  ✓ Water Surface, water.dat parsing, elevation query, and Fx coronas passed\n";
     }
