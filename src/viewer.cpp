@@ -143,11 +143,11 @@ int run_viewer(World& world) {
 
     Vec3 p_inf{2490.0f, -1670.0f, 15.0f};
     if (auto g = phys.ground(world, p_inf, 50.0f)) p_inf.z = *g + 0.8f;
-    veh_mgr.spawn(world, gpu, "infernus", p_inf, 0.0f, 0, 1);
+    veh_mgr.spawn(world, gpu, "infernus", p_inf, 0.0f, -1, -1);
 
     Vec3 p_gw{2498.0f, -1665.0f, 15.0f};
     if (auto g = phys.ground(world, p_gw, 50.0f)) p_gw.z = *g + 0.8f;
-    veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, 1, 1);
+    veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, -1, -1);
 
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
@@ -260,7 +260,7 @@ int run_viewer(World& world) {
                 if (*driving_car < veh_mgr.cars.size()) {
                     auto& car = veh_mgr.cars[*driving_car];
                     Vec3 r = car.right();
-                    Vec3 exit_pos = car.pos + r * 1.8f;
+                    Vec3 exit_pos = car.pos - r * 1.8f;
                     exit_pos.z += 0.5f;
                     if (auto g = phys.ground(world, exit_pos, 20.0f)) exit_pos.z = *g;
                     walker.feet = exit_pos;
@@ -334,14 +334,14 @@ int run_viewer(World& world) {
 
             car.step(phys, world, throttle, steer_in, handbrake, dt);
 
-            if (std::abs(car.speed) > 1.0f) {
+            cam_yaw += car.yaw_rate * dt;
+            if (std::abs(car.speed) > 1.5f) {
                 float diff = car.yaw - cam_yaw;
                 constexpr float pi = 3.14159265f;
                 constexpr float tau = 2.0f * pi;
                 while (diff > pi) diff -= tau;
                 while (diff < -pi) diff += tau;
-                cam_yaw += diff * std::min(1.0f, 3.0f * dt);
-                cam_pitch += (-0.18f - cam_pitch) * std::min(1.0f, 2.0f * dt);
+                cam_yaw += diff * std::min(1.0f, 2.0f * dt);
             }
 
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);

@@ -256,7 +256,7 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
             if (part.empty()) continue;
 
             const auto& mat = g.materials[mi];
-            Color4 color = g.modulate ? mat.color : Color4{255, 255, 255, 255};
+            Color4 color = mat.color;
             auto [amb, diff] = vehicle_material_terms(color, mat.surface);
             glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, amb.data());
             glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, diff.data());
@@ -304,12 +304,15 @@ void setup_vehicle_lighting(float ambient) {
     glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
     glEnable(GL_NORMALIZE);
     glShadeModel(GL_SMOOTH);
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_TRUE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-    float amb[4] = {0.6f + ambient, 0.6f + ambient, 0.6f + ambient, 1.0f};
+    float a_val = std::clamp(ambient + 0.15f, 0.25f, 0.55f);
+    float amb[4] = {a_val, a_val, a_val, 1.0f};
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
 
     float sun_pos[4] = {0.45f, 0.35f, 0.82f, 0.0f};
-    float diff[4] = {0.4f, 0.4f, 0.4f, 1.0f};
+    float diff[4] = {0.55f, 0.55f, 0.55f, 1.0f};
     float zero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     glLightfv(GL_LIGHT0, GL_POSITION, sun_pos);
     glLightfv(GL_LIGHT0, GL_DIFFUSE, diff);
@@ -322,6 +325,7 @@ void setup_vehicle_lighting(float ambient) {
 
 void end_vehicle_lighting() {
     glDisable(GL_LIGHT0);
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_FALSE);
     glDisable(GL_NORMALIZE);
     glDisable(GL_LIGHTING);
     glDisable(GL_COLOR_MATERIAL);

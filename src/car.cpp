@@ -182,7 +182,7 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         } else if (throttle < 0.0f) {
             if (speed > 0.5f) {
                 speed -= handling.brake_deceleration * (-throttle) * dt;
-            } else {
+            } else if (speed > -12.0f) {
                 speed -= 8.0f * (-throttle) * dt;
             }
         } else {
@@ -231,20 +231,27 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     pos.x += (f.x * speed + r.x * lateral_speed) * dt;
     pos.y += (f.y * speed + r.y * lateral_speed) * dt;
 
-    Vec3 front_bumper = pos + f * (model.half.y * 0.85f);
-    Vec3 rear_bumper = pos - f * (model.half.y * 0.85f);
-    float bumper_r = std::clamp(model.half.x * 0.75f, 0.5f, 1.2f);
+    Vec3 front_bumper = pos + f * (model.half.y * 0.85f) + Vec3{0.0f, 0.0f, 0.25f};
+    Vec3 rear_bumper = pos - f * (model.half.y * 0.85f) + Vec3{0.0f, 0.0f, 0.25f};
+    float bumper_r = std::clamp(model.half.x * 0.45f, 0.3f, 0.5f);
 
     Vec3 pf = phys.push_sphere(world, front_bumper, bumper_r);
     Vec3 pr = phys.push_sphere(world, rear_bumper, bumper_r);
 
-    float dx = (pf.x - front_bumper.x) + (pr.x - rear_bumper.x);
-    float dy = (pf.y - front_bumper.y) + (pr.y - rear_bumper.y);
-    pos.x += dx;
-    pos.y += dy;
+    float dfx = pf.x - front_bumper.x;
+    float dfy = pf.y - front_bumper.y;
+    float drx = pr.x - rear_bumper.x;
+    float dry = pr.y - rear_bumper.y;
 
-    if (dx * dx + dy * dy > 0.001f) {
-        speed *= 0.8f;
+    if (dfx * dfx + dfy * dfy > 0.005f) {
+        pos.x += dfx * 0.8f;
+        pos.y += dfy * 0.8f;
+        if (speed > 0.0f) speed *= 0.4f;
+    }
+    if (drx * drx + dry * dry > 0.005f) {
+        pos.x += drx * 0.8f;
+        pos.y += dry * 0.8f;
+        if (speed < 0.0f) speed *= 0.4f;
     }
 
     for (size_t i = 0; i < model.wheels.size() && i < wheel_rotations.size(); ++i) {
@@ -260,8 +267,8 @@ void Car::render() const {
 
     glEnable(GL_TEXTURE_2D);
     glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-    glDisable(GL_ALPHA_TEST);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.1f);
 
     if (model.body_list != 0) {
         glCallList(model.body_list);
@@ -269,7 +276,9 @@ void Car::render() const {
     if (model.glass_list != 0) {
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
         glCallList(model.glass_list);
+        glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
 
@@ -405,7 +414,13 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
             if (!own_wheel) own_wheel = atom.geom;
             continue;
         }
-        if (n.find("_dam") != std::string::npos) continue;
+        if (n.find("_dam") != std::string::npos ||
+            n.find("_vlo") != std::string::npos ||
+            n.find("_lo") != std::string::npos ||
+            n.rfind("ug_", 0) == 0 ||
+            n.find("shadow") != std::string::npos) {
+            continue;
+        }
 
         transform(atom.geom, atom.matrix);
 
