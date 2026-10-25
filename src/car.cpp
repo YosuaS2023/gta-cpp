@@ -637,76 +637,16 @@ void Car::drive_step(const Phys& phys, const World& world, float throttle, float
     pos.x += (f.x * speed + left.x * lateral_speed) * dt;
     pos.y += (f.y * speed + left.y * lateral_speed) * dt;
 
-    float hx = std::max(0.6f, model.half.x);
-    float hy = std::max(1.0f, model.half.y);
-    float z_mid = model.center.z + 0.15f;
-    float corner_r = 0.32f;
-    float side_r = 0.28f;
-
-    struct PerimeterProbe {
-        Vec3 offset;
-        float radius;
-    };
-    std::array<PerimeterProbe, 10> probes = {{
-        {{-hx * 0.88f, hy * 0.95f, z_mid}, corner_r},
-        {{0.0f, hy * 0.98f, z_mid}, corner_r},
-        {{hx * 0.88f, hy * 0.95f, z_mid}, corner_r},
-        {{-hx * 0.88f, -hy * 0.95f, z_mid}, corner_r},
-        {{0.0f, -hy * 0.98f, z_mid}, corner_r},
-        {{hx * 0.88f, -hy * 0.95f, z_mid}, corner_r},
-        {{-hx * 0.96f, hy * 0.35f, z_mid}, side_r},
-        {{-hx * 0.96f, -hy * 0.35f, z_mid}, side_r},
-        {{hx * 0.96f, hy * 0.35f, z_mid}, side_r},
-        {{hx * 0.96f, -hy * 0.35f, z_mid}, side_r}
-    }};
-
-    Vec3 total_corr{0.0f, 0.0f, 0.0f};
-    float yaw_torque = 0.0f;
-    int hit_count = 0;
-    Vec3 r = right();
-    Vec3 u = up();
-    for (const auto& probe : probes) {
-        Vec3 pt = pos + r * probe.offset.x + f * probe.offset.y + u * probe.offset.z;
-        Vec3 pushed = phys.push_sphere(world, pt, probe.radius);
-        Vec3 corr{pushed.x - pt.x, pushed.y - pt.y, 0.0f};
-        float dist_sq = corr.x * corr.x + corr.y * corr.y;
-        if (dist_sq > 0.0004f) {
-            total_corr.x += corr.x;
-            total_corr.y += corr.y;
-            float local_cx = corr.x * r.x + corr.y * r.y;
-            float local_cy = corr.x * f.x + corr.y * f.y;
-            yaw_torque += (probe.offset.x * local_cy - probe.offset.y * local_cx);
-            hit_count++;
-        }
-    }
-
-    if (hit_count > 0) {
-        float inv_hits = 1.0f / static_cast<float>(hit_count);
-        total_corr.x *= inv_hits;
-        total_corr.y *= inv_hits;
-        yaw_torque *= inv_hits;
-
-        pos.x += total_corr.x * 0.85f;
-        pos.y += total_corr.y * 0.85f;
-
-        float inertia_ratio = handling.mass / std::max(1.0f, handling.turn_mass);
-        yaw_rate += yaw_torque * inertia_ratio * 0.40f;
-
-        float len = std::sqrt(total_corr.x * total_corr.x + total_corr.y * total_corr.y);
-        if (len > 1e-4f) {
-            Vec3 norm{total_corr.x / len, total_corr.y / len, 0.0f};
-            Vec3 vel{f.x * speed + r.x * lateral_speed, f.y * speed + r.y * lateral_speed, 0.0f};
-            float into = vel.x * norm.x + vel.y * norm.y;
-            if (into < 0.0f) {
-                if (into < -2.0f) {
-                    health = std::max(0.0f, health - (-into - 2.0f) * 12.0f);
-                }
-                vel.x -= norm.x * into * 1.10f;
-                vel.y -= norm.y * into * 1.10f;
-                speed = vel.x * f.x + vel.y * f.y;
-                lateral_speed = vel.x * r.x + vel.y * r.y;
-                speed *= std::max(0.0f, 1.0f - 4.0f * dt);
-            }
+    float r_width = std::clamp(model.half.x, 0.6f, 1.3f);
+    float reach = std::max(0.0f, model.half.y - r_width);
+    if (wheels_down && grounded) {
+        float leading = (speed >= 0.0f) ? 1.0f : -1.0f;
+        Vec3 front{pos.x + f.x * (reach + r_width) * leading, pos.y + f.y * (reach + r_width) * leading, pos.z + 1.0f};
+        auto w_hit = phys.ground_contact(world, front, 1.2f);
+        if (w_hit && w_hit->normal.z > 0.05f && w_hit->normal.z <= 0.45f && w_hit->height > pos.z + 0.05f) {
+            speed = 0.0f;
+            lateral_speed = 0.0f;
+            return;
         }
     }
 
@@ -886,6 +826,186 @@ void Car::drive_step(const Phys& phys, const World& world, float throttle, float
                 }
             }
         }
+    }
+
+    float curb_clearance = 0.0f;
+    for (float along : {reach + r_width, -reach - r_width}) {
+        for (float side : {-0.8f, 0.8f}) {
+            float dx = f.x * along + left.x * side;
+            float dy = f.y * along + left.y * side;
+            float expected = pos.z - (normal.x * dx + normal.y * dy) / std::max(0.4f, normal.z);
+            Vec3 probe{pos.x + dx, pos.y + dy, expected + 0.4f};
+            auto g = phys.ground_contact(world, probe, 0.75f);
+            if (g && g->normal.z > 0.98f && g->height > expected && g->height - expected <= 0.4f && grounded) {
+                curb_clearance = std::max(curb_clearance, g->height - expected);
+            }
+        }
+    }
+
+    Vec3 before_body = pos;
+    resolve_map_body(phys, world, pos, normal, curb_clearance);
+
+    if (wheels_down && pos.z < before_body.z) {
+        pos.z = before_body.z;
+        vertical_speed = std::max(0.0f, vertical_speed);
+    }
+    if (wheels_down && center_ground && center_ground->normal.z < 0.98f && pos.z < center_ground->height - 0.001f) {
+        pos.z = center_ground->height;
+        vertical_speed = std::max(0.0f, vertical_speed);
+    }
+    if (wheels_down && (pos.x != before_body.x || pos.y != before_body.y || pos.z != before_body.z)) {
+        float top = std::max(before_body.z, pos.z) + model.half.z * 2.0f + rise_probe;
+        auto g = phys.ground_contact(world, Vec3{pos.x, pos.y, top}, top - pos.z + 1.0f);
+        if (g && g->normal.z > 0.45f && g->normal.z < 0.98f && g->height > pos.z) {
+            pos.z = g->height;
+            vertical_speed = std::max(0.0f, vertical_speed);
+        }
+    }
+}
+
+void Car::resolve_map_body(const Phys& phys, const World& world, Vec3& p, const Vec3& road_normal, float curb) {
+    float radius = 0.24f;
+    Vec3 half{std::max(radius, model.half.x), std::max(radius, model.half.y), std::max(radius, model.half.z)};
+    int cx = static_cast<int>(std::max(1.0f, std::ceil((half.x - radius) * 2.0f / 0.4f)));
+    int cy = static_cast<int>(std::max(1.0f, std::ceil((half.y - radius) * 2.0f / 0.4f)));
+    int cz = static_cast<int>(std::max(1.0f, std::ceil((half.z - radius) * 2.0f / 0.4f)));
+
+    std::vector<std::pair<Vec3, float>> probes;
+    for (int ix = 0; ix <= cx; ++ix) {
+        for (int iy = 0; iy <= cy; ++iy) {
+            for (int iz = 0; iz <= cz; ++iz) {
+                if (ix > 0 && ix < cx && iy > 0 && iy < cy && iz > 0 && iz < cz) continue;
+                Vec3 local{
+                    model.center.x + (half.x - radius) * (2.0f * static_cast<float>(ix) / static_cast<float>(cx) - 1.0f),
+                    model.center.y + (half.y - radius) * (2.0f * static_cast<float>(iy) / static_cast<float>(cy) - 1.0f),
+                    model.center.z + (half.z - radius) * (2.0f * static_cast<float>(iz) / static_cast<float>(cz) - 1.0f)
+                };
+                probes.push_back({local, radius});
+            }
+        }
+    }
+
+    Mat4 m = matrix();
+    Vec3 f = forward();
+    Vec3 left{-f.y, f.x, 0.0f};
+    float lift = model.half.z + dynamics.heave;
+    float bound = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z) +
+                  std::sqrt(model.center.x * model.center.x + model.center.y * model.center.y + model.center.z * model.center.z) + 1.0f;
+    Vec3 centre{p.x + m.m[8] * lift, p.y + m.m[9] * lift, p.z + m.m[10] * lift};
+    auto candidates = phys.body_candidates(world, centre, bound);
+    if (candidates.empty()) return;
+
+    float mass_ratio = handling.mass / std::max(1.0f, handling.turn_mass);
+    float separation_left = radius;
+
+    for (int iter = 0; iter < 2; ++iter) {
+        struct Contact {
+            float depth = 0.0f;
+            Vec3 n{0.0f, 0.0f, 0.0f};
+            Vec3 arm{0.0f, 0.0f, 0.0f};
+            float count = 0.0f;
+        };
+        std::optional<Contact> contact;
+
+        for (const auto& [local, p_rad] : probes) {
+            Vec3 arm{
+                m.m[0] * local.x + m.m[4] * local.y + m.m[8] * local.z,
+                m.m[1] * local.x + m.m[5] * local.y + m.m[9] * local.z,
+                m.m[2] * local.x + m.m[6] * local.y + m.m[10] * local.z
+            };
+            Vec3 c{p.x + m.m[8] * lift + arm.x, p.y + m.m[9] * lift + arm.y, p.z + m.m[10] * lift + arm.z};
+            float road_z = p.z - (road_normal.x * (c.x - p.x) + road_normal.y * (c.y - p.y)) / std::max(0.4f, road_normal.z);
+            std::optional<GroundHit> bank_contact;
+
+            if (m.m[10] > 0.5f) {
+                if (c.z - p_rad < road_z + 0.3f + curb) {
+                    auto g = phys.ground_contact(world, Vec3{c.x, c.y, road_z + 2.0f}, 2.5f);
+                    if (g && g->normal.z > 0.45f && g->normal.z < 0.98f && g->height > road_z + 0.3f + curb) {
+                        bank_contact = g;
+                    }
+                    if (!bank_contact) continue;
+                }
+            }
+
+            Vec3 q = Phys::push_sphere_candidates(candidates, c, p_rad);
+            Vec3 correction{q.x - c.x, q.y - c.y, q.z - c.z};
+            float depth = std::sqrt(correction.x * correction.x + correction.y * correction.y + correction.z * correction.z);
+            if (depth < 0.0001f) continue;
+
+            Vec3 n{correction.x / depth, correction.y / depth, correction.z / depth};
+            if (bank_contact) {
+                dynamics.body_contact = true;
+                n = bank_contact->normal;
+                depth = std::max(0.0f, (bank_contact->height - c.z) * n.z + p_rad);
+                if (depth < 0.0001f) continue;
+            }
+
+            if (m.m[10] > 0.5f && n.z < -0.3f) {
+                float r_z = p.z - (road_normal.x * (c.x - p.x) + road_normal.y * (c.y - p.y)) / std::max(0.4f, road_normal.z);
+                auto hit = phys.ground_contact(world, Vec3{c.x, c.y, r_z + 1.5f}, 1.7f);
+                if (hit && hit->normal.z > 0.35f && hit->height >= r_z - 0.1f && hit->height <= r_z + 1.0f) {
+                    if (hit->normal.z > 0.45f) continue;
+                    p = pos; speed = 0.0f; lateral_speed = 0.0f; vertical_speed = 0.0f; return;
+                }
+            }
+
+            if (n.z > 0.45f && !bank_contact) {
+                if (m.m[10] > 0.5f) continue;
+                auto g = phys.ground_contact(world, Vec3{c.x, c.y, c.z + p_rad}, p_rad * 2.0f);
+                if (g && (g->normal.x * n.x + g->normal.y * n.y + g->normal.z * n.z) > 0.8f) continue;
+            }
+
+            if (contact) {
+                float n_dot = n.x * contact->n.x + n.y * contact->n.y + n.z * contact->n.z;
+                if (depth >= contact->depth - 0.02f && n_dot > 0.98f) {
+                    if (depth > contact->depth + 0.02f) {
+                        *contact = Contact{depth, n, arm, 1.0f};
+                    } else {
+                        contact->depth = std::max(contact->depth, depth);
+                        contact->arm.x += arm.x; contact->arm.y += arm.y; contact->arm.z += arm.z;
+                        contact->count += 1.0f;
+                    }
+                } else if (depth > contact->depth) {
+                    *contact = Contact{depth, n, arm, 1.0f};
+                }
+            } else {
+                contact = Contact{depth, n, arm, 1.0f};
+            }
+        }
+
+        if (!contact) break;
+        Vec3 avg_arm{contact->arm.x / contact->count, contact->arm.y / contact->count, contact->arm.z / contact->count};
+        float separation = std::min(contact->depth, separation_left);
+        p.x += contact->n.x * separation;
+        p.y += contact->n.y * separation;
+        p.z += contact->n.z * separation;
+        separation_left -= separation;
+
+        Vec3 omega{
+            -left.x * dynamics.pitch_velocity + f.x * dynamics.roll_velocity,
+            -left.y * dynamics.pitch_velocity + f.y * dynamics.roll_velocity,
+            yaw_rate
+        };
+        Vec3 velocity{
+            f.x * speed + left.x * lateral_speed + omega.y * avg_arm.z - omega.z * avg_arm.y,
+            f.y * speed + left.y * lateral_speed + omega.z * avg_arm.x - omega.x * avg_arm.z,
+            vertical_speed + omega.x * avg_arm.y - omega.y * avg_arm.x
+        };
+        float into = velocity.x * contact->n.x + velocity.y * contact->n.y + velocity.z * contact->n.z;
+        if (into < -0.1f) {
+            Vec3 torque{
+                avg_arm.y * contact->n.z - avg_arm.z * contact->n.y,
+                avg_arm.z * contact->n.x - avg_arm.x * contact->n.z,
+                avg_arm.x * contact->n.y - avg_arm.y * contact->n.x
+            };
+            float t_sq = torque.x * torque.x + torque.y * torque.y + torque.z * torque.z;
+            float impulse = -into * 1.05f / (1.0f + mass_ratio * t_sq);
+            speed += impulse * (contact->n.x * f.x + contact->n.y * f.y);
+            lateral_speed += impulse * (contact->n.x * left.x + contact->n.y * left.y);
+            vertical_speed += impulse * contact->n.z;
+            yaw_rate = std::clamp(yaw_rate + impulse * mass_ratio * torque.z, -6.0f, 6.0f);
+        }
+        if (separation_left <= 0.0f) break;
     }
 }
 

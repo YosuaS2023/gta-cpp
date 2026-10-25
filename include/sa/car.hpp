@@ -127,6 +127,7 @@ public:
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
     void drive(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void drive_step(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt);
+    void resolve_map_body(const Phys& phys, const World& world, Vec3& p, const Vec3& road_normal, float curb);
     void animate_wheels(float throttle, float dt);
     void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void render() const;
