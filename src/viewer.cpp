@@ -280,6 +280,9 @@ int run_viewer(World& world) {
                 }
                 driving_car = std::nullopt;
                 walking_mode = true;
+                if (cj) {
+                    cj->reset_pose();
+                }
             } else if (!veh_mgr.cars.empty()) {
                 Vec3 user_pt = walking_mode ? walker.feet : cam_pos;
                 float best_dist_sq = 25.0f;
@@ -298,6 +301,9 @@ int run_viewer(World& world) {
                     walking_mode = false;
                     cam_yaw = veh_mgr.cars[*best_car].yaw;
                     cam_pitch = -0.15f;
+                    if (cj) {
+                        cj->snap_sit(veh_mgr.cars[*best_car].yaw);
+                    }
                 }
             }
         }
@@ -379,6 +385,10 @@ int run_viewer(World& world) {
             bool handbrake = is_key_down(VK_SPACE);
 
             car.step(phys, world, throttle, steer_in, handbrake, dt);
+
+            if (cj) {
+                cj->driving_pose(car, throttle, 0.0f, dt);
+            }
 
             float diff = car.yaw - cam_yaw;
             constexpr float pi = 3.14159265f;
@@ -523,6 +533,17 @@ int run_viewer(World& world) {
             cj->render(walker.feet);
         }
 
+        if (driving_car.has_value() && *driving_car < veh_mgr.cars.size() && cj) {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+            cj->render_seated(veh_mgr.cars[*driving_car]);
+        }
+
         if (sky.rain > 0.01f) {
             glMatrixMode(GL_PROJECTION);
             glLoadMatrixf(proj_mat.data());
@@ -564,7 +585,7 @@ int run_viewer(World& world) {
                                     (car.current_gear == 3) ? "3" :
                                     (car.current_gear == 4) ? "4" :
                                     (car.current_gear == 5) ? "5" : "6";
-                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h)", car.name.c_str(), g_str, kmh);
+                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive");
             } else if (walking_mode) {
                 if (cj) {
                     swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());

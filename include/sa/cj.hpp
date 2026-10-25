@@ -8,13 +8,22 @@
 #include <unordered_map>
 #include <optional>
 #include <filesystem>
+#include <array>
 
 namespace sa {
+
+class Car;
 
 struct CjPart {
     Ped ped;
     uint32_t texture_id = 0;
     std::vector<size_t> offsets;
+};
+
+struct DriveBlend {
+    std::array<std::string, 3> keys{"drive_l", "drive_r", "car_lb"};
+    std::array<float, 3> weights{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> times{0.0f, 0.0f, 0.0f};
 };
 
 class Cj {
@@ -40,6 +49,8 @@ public:
     bool jump_airborne = false;
     bool jump_launched = false;
 
+    DriveBlend driving;
+
     static std::optional<Cj> load(const std::filesystem::path& root, GlGpu& gpu);
 
     void update(Vec2 vel, float dt);
@@ -50,9 +61,16 @@ public:
     bool jump_active() const;
     void reset_pose();
 
+    void sit_pose(float car_yaw, float dt);
+    void snap_sit(float car_yaw);
+    void driving_pose(const Car& car, float gas, float skill, float dt);
+    std::optional<Animation> driving_animation() const;
+
     Mat4 matrix(Vec3 feet) const;
+    Mat4 seated_matrix(const Car& car) const;
     std::vector<std::vector<Vec3>> posed();
     void render(Vec3 feet);
+    void render_seated(const Car& car);
 
 private:
     void transition(std::string_view new_clip, float time);

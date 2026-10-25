@@ -1,4 +1,5 @@
 #include "sa/cj.hpp"
+#include "sa/car.hpp"
 #include "sa/dat.hpp"
 #include "sa/img.hpp"
 #include <windows.h>
@@ -23,6 +24,22 @@ static bool str_iequals(std::string_view a, std::string_view b) {
         }
     }
     return true;
+}
+
+static std::array<std::string, 4> driving_family(bool low, uint32_t flags, float skill, float speed) {
+    if (low) return {"car_lsit", "drive_lo_l", "drive_lo_r", "car_lb"};
+    if (flags & 4) return {"kart_drive", "kart_l", "kart_r", "kart_lb"};
+    if (flags & 8) return {"drive_truck", "drive_truck_l", "drive_truck_r", "drive_truck_back"};
+    if (skill < 50.0f) {
+        if (speed <= 20.0f) return {"car_sit_weak", "drive_l_weak_slow", "drive_r_weak_slow", "car_lb_weak"};
+        return {"car_sit_weak", "drive_l_weak", "drive_r_weak", "car_lb_weak"};
+    } else if (skill < 100.0f) {
+        if (speed <= 20.0f) return {"car_sit", "drive_l_slow", "drive_r_slow", "car_lb"};
+        return {"car_sit", "drive_l", "drive_r", "car_lb"};
+    } else {
+        if (speed <= 20.0f) return {"car_sit_pro", "drive_l_pro_slow", "drive_r_pro_slow", "car_lb_pro"};
+        return {"car_sit_pro", "drive_l_pro", "drive_r_pro", "car_lb_pro"};
+    }
 }
 
 static bool overlay_image(Image& base, const Image& clothing) {
@@ -162,6 +179,17 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     find_anim("jump_land", {"JUMP_land"});
     find_anim("fall", {"FALL_glide"});
     find_anim("fall_land", {"FALL_land"});
+
+    const char* driving_keys[] = {
+        "car_lsit", "car_sit_weak", "car_sit_pro", "drive_l", "drive_r", "drive_lo_l", "drive_lo_r",
+        "drive_l_weak", "drive_r_weak", "drive_l_pro", "drive_r_pro", "car_lb", "car_lb_weak", "car_lb_pro",
+        "drive_l_slow", "drive_r_slow", "drive_l_weak_slow", "drive_r_weak_slow", "drive_l_pro_slow", "drive_r_pro_slow",
+        "drive_truck", "drive_truck_l", "drive_truck_r", "drive_truck_back", "kart_drive", "kart_l", "kart_r", "kart_lb",
+        "car_sit"
+    };
+    for (const char* k : driving_keys) {
+        find_anim(k, {k});
+    }
 
     std::vector<Vec3> all_bind;
     for (const auto& p : parts) {
@@ -313,6 +341,7 @@ bool Cj::jump_active() const {
 }
 
 void Cj::reset_pose() {
+    driving = DriveBlend{};
     jump_pending = false;
     jump_airborne = false;
     jump_launched = false;
@@ -324,6 +353,130 @@ void Cj::reset_pose() {
     t = 0.0f;
     blend_from = std::nullopt;
     blend_t = MOVE_BLEND_TIME;
+}
+
+void Cj::sit_pose(float car_yaw, float dt) {
+    heading = car_yaw;
+    action = std::nullopt;
+    blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
+    if (clips.find("car_sit") != clips.end()) {
+        if (motion_key != "car_sit") {
+            motion_key = "car_sit";
+            transition("car_sit", 0.0f);
+        }
+        t = 0.0f;
+    }
+}
+
+void Cj::snap_sit(float car_yaw) {
+    driving = DriveBlend{};
+    heading = car_yaw;
+    action = std::nullopt;
+    motion_key = "car_sit";
+    clip = "car_sit";
+    t = 0.0f;
+    blend_from = std::nullopt;
+    blend_t = MOVE_BLEND_TIME;
+}
+
+void Cj::driving_pose(const Car& car, float gas, float skill, float dt) {
+    if (!std::isfinite(dt) || dt <= 0.0f) return;
+    float speed = std::sqrt(car.speed * car.speed + car.lateral_speed * car.lateral_speed + car.vertical_speed * car.vertical_speed);
+    bool low = (car.handling.model_flags & 0x800) != 0 || (car.handling.handling_flags & 0x800) != 0 || car.model.half.z < 0.65f;
+    uint32_t flags = static_cast<uint32_t>(car.handling.handling_flags);
+    auto family = driving_family(low, flags, skill, speed);
+
+    for (const auto& k : family) {
+        if (clips.find(k) == clips.end()) {
+            sit_pose(car.yaw, dt);
+            return;
+        }
+    }
+
+    heading = car.yaw;
+    action = std::nullopt;
+    if (motion_key != "driving") {
+        driving = DriveBlend{};
+    }
+    transition(family[0], 0.0f);
+    motion_key = "driving";
+    blend_t = std::min(blend_t + dt, MOVE_BLEND_TIME);
+    t = 0.0f;
+
+    bool reverse = (gas < 0.0f && car.speed < 0.5f && !low);
+    float angle = std::clamp(std::abs(car.steer) * 1.639344215f, 0.0f, 1.0f);
+
+    for (size_t i = 0; i < 3; ++i) {
+        if (driving.keys[i] != family[i + 1]) {
+            driving.keys[i] = family[i + 1];
+            driving.weights[i] = 0.0f;
+            driving.times[i] = 0.0f;
+        }
+        bool active = reverse ? (i == 2) : (i == 0 && car.steer > 0.0f) || (i == 1 && car.steer < 0.0f);
+        if (active) {
+            driving.weights[i] = reverse ? std::min(1.0f, driving.weights[i] + 4.0f * dt) : angle;
+            auto it = clips.find(family[i + 1]);
+            float dur = (it != clips.end()) ? it->second.duration() : 1.0f;
+            driving.times[i] = std::min(dur, driving.times[i] + dt);
+        } else if (!reverse) {
+            driving.weights[i] = (i < 2 && car.steer != 0.0f) ? 0.0f : std::max(0.0f, driving.weights[i] - 4.0f * dt);
+            if (driving.weights[i] == 0.0f) driving.times[i] = 0.0f;
+        }
+    }
+}
+
+std::optional<Animation> Cj::driving_animation() const {
+    if (motion_key != "driving") return std::nullopt;
+    auto it = clips.find(clip);
+    if (it == clips.end()) return std::nullopt;
+    const Animation& base = it->second;
+
+    Animation blended;
+    blended.name = "driving blend";
+    blended.bones.reserve(base.bones.size());
+
+    for (const auto& bone : base.bones) {
+        auto k_opt = sample_bone(bone, t);
+        if (!k_opt) continue;
+        Keyframe k = *k_opt;
+
+        for (size_t i = 0; i < 3; ++i) {
+            float weight = driving.weights[i];
+            if (weight <= 0.0f) continue;
+            auto over_it = clips.find(driving.keys[i]);
+            if (over_it == clips.end()) continue;
+
+            const BoneTrack* track = nullptr;
+            for (const auto& b : over_it->second.bones) {
+                if (b.bone_id == bone.bone_id) {
+                    track = &b;
+                    break;
+                }
+            }
+            if (!track) continue;
+
+            auto over_k_opt = sample_bone(*track, driving.times[i]);
+            if (!over_k_opt) continue;
+
+            auto slerp_rot = slerp(k.rotation, over_k_opt->rotation, weight);
+            if (slerp_rot) k.rotation = *slerp_rot;
+
+            if (k.translation && over_k_opt->translation) {
+                k.translation = Vec3{
+                    k.translation->x + (over_k_opt->translation->x - k.translation->x) * weight,
+                    k.translation->y + (over_k_opt->translation->y - k.translation->y) * weight,
+                    k.translation->z + (over_k_opt->translation->z - k.translation->z) * weight
+                };
+            }
+        }
+        k.time = 0.0f;
+        BoneTrack bt;
+        bt.name = bone.name;
+        bt.bone_id = bone.bone_id;
+        bt.keyframes.push_back(k);
+        blended.bones.push_back(std::move(bt));
+    }
+    return blended;
 }
 
 bool Cj::request_jump(bool grounded) {
@@ -392,9 +545,29 @@ Mat4 Cj::matrix(Vec3 feet) const {
     return m;
 }
 
+Mat4 Cj::seated_matrix(const Car& car) const {
+    Mat4 c = car.matrix();
+    Vec3 s = car.model.seat;
+    Mat4 m = c;
+    for (int k = 0; k < 3; ++k) {
+        m.m[12 + k] = c.m[12 + k] + c.m[k] * s.x + c.m[4 + k] * s.y + c.m[8 + k] * s.z;
+    }
+    return m;
+}
+
 std::vector<std::vector<Vec3>> Cj::posed() {
-    auto anim_it = clips.find(clip);
-    const Animation* anim_ptr = (anim_it != clips.end()) ? &anim_it->second : nullptr;
+    auto driving_anim = driving_animation();
+    const Animation* anim_ptr = nullptr;
+    float anim_time = t;
+    if (driving_anim) {
+        anim_ptr = &*driving_anim;
+        anim_time = 0.0f;
+    } else {
+        auto anim_it = clips.find(clip);
+        if (anim_it != clips.end()) {
+            anim_ptr = &anim_it->second;
+        }
+    }
 
     std::vector<std::vector<Vec3>> all_parts;
     all_parts.reserve(parts.size());
@@ -403,7 +576,7 @@ std::vector<std::vector<Vec3>> Cj::posed() {
     for (const auto& p : parts) {
         std::vector<Vec3> posed_verts;
         if (anim_ptr) {
-            posed_verts = p.ped.pose(*anim_ptr, t);
+            posed_verts = p.ped.pose(*anim_ptr, anim_time);
         } else {
             posed_verts = p.ped.bind_pose();
         }
@@ -411,13 +584,15 @@ std::vector<std::vector<Vec3>> Cj::posed() {
         all_parts.push_back(std::move(posed_verts));
     }
 
-    Vec2 c = centroid_xy(flat);
-    Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
+    if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit") {
+        Vec2 c = centroid_xy(flat);
+        Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
 
-    for (auto& part_verts : all_parts) {
-        for (auto& v : part_verts) {
-            v.x -= shift.x;
-            v.y -= shift.y;
+        for (auto& part_verts : all_parts) {
+            for (auto& v : part_verts) {
+                v.x -= shift.x;
+                v.y -= shift.y;
+            }
         }
     }
 
@@ -459,6 +634,45 @@ void Cj::render(Vec3 feet) {
 
     glPushMatrix();
     Mat4 m = matrix(feet);
+    glMultMatrixf(m.data());
+
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.5f);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+    for (size_t p_idx = 0; p_idx < parts.size(); ++p_idx) {
+        const auto& part = parts[p_idx];
+        const auto& verts = current_pose[p_idx];
+        glBindTexture(GL_TEXTURE_2D, part.texture_id);
+
+        for (size_t g_idx = 0; g_idx < part.ped.geometries.size(); ++g_idx) {
+            const auto& g = part.ped.geometries[g_idx];
+            size_t start_off = part.offsets[g_idx];
+
+            for (const auto& tri_strip : g.parts) {
+                glBegin(GL_TRIANGLES);
+                for (uint32_t idx : tri_strip) {
+                    size_t global_idx = start_off + idx;
+                    if (global_idx < verts.size() && idx < g.uv.size()) {
+                        glTexCoord2f(g.uv[idx].x, g.uv[idx].y);
+                        glVertex3f(verts[global_idx].x, verts[global_idx].y, verts[global_idx].z);
+                    }
+                }
+                glEnd();
+            }
+        }
+    }
+
+    glDisable(GL_ALPHA_TEST);
+    glPopMatrix();
+}
+
+void Cj::render_seated(const Car& car) {
+    auto current_pose = posed();
+
+    glPushMatrix();
+    Mat4 m = seated_matrix(car);
     glMultMatrixf(m.data());
 
     glEnable(GL_TEXTURE_2D);

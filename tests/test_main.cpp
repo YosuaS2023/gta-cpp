@@ -834,6 +834,75 @@ int main() {
         std::cout << "  ✓ regional weather sequences, hourly sky blend, sun direction kinematics, and rain physics passed\n";
     }
 
+    {
+        sa::Cj cj;
+        auto make_clip = [](const std::string& name, float dur) {
+            sa::Keyframe k0{0.0f, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{0.0f, 0.0f, 0.0f}};
+            sa::Keyframe k1{dur, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{0.0f, 0.0f, 0.0f}};
+            sa::BoneTrack bt{"root", 0, {k0, k1}};
+            return sa::Animation{name, {bt}};
+        };
+
+        cj.clips["car_sit"] = make_clip("car_sit", 1.0f);
+        cj.clips["drive_l"] = make_clip("drive_l", 1.0f);
+        cj.clips["drive_r"] = make_clip("drive_r", 1.0f);
+        cj.clips["car_lb"] = make_clip("car_lb", 1.0f);
+
+        sa::Car car;
+        car.pos = {100.0f, 200.0f, 10.0f};
+        car.yaw = 3.14159265f * 0.5f;
+        car.pitch = 0.0f;
+        car.roll = 0.0f;
+        car.model.seat = {-0.4f, 0.1f, 0.2f};
+        car.model.half.z = 1.0f;
+        car.steer = 0.0f;
+        car.speed = 0.0f;
+
+        sa::Mat4 sm = cj.seated_matrix(car);
+        assert(std::abs(sm.m[12] - (car.pos.x + car.model.seat.x)) < 1e-3f);
+        assert(std::abs(sm.m[13] - (car.pos.y + car.model.seat.y)) < 1e-3f);
+        assert(std::abs(sm.m[14] - (car.pos.z + car.model.seat.z)) < 1e-3f);
+        (void)sm;
+
+        cj.snap_sit(car.yaw);
+        assert(cj.driving.weights[0] == 0.0f);
+        assert(cj.driving.weights[1] == 0.0f);
+        assert(cj.driving.weights[2] == 0.0f);
+
+        car.steer = 0.4f;
+        cj.driving_pose(car, 1.0f, 0.0f, 0.05f);
+        assert(cj.driving.weights[0] > 0.0f);
+        assert(cj.driving.weights[1] == 0.0f);
+
+        car.steer = -0.4f;
+        cj.driving_pose(car, 1.0f, 0.0f, 0.05f);
+        assert(cj.driving.weights[1] > 0.0f);
+
+        car.steer = 0.0f;
+        car.speed = 0.0f;
+        cj.driving_pose(car, -1.0f, 0.0f, 0.05f);
+        assert(cj.driving.weights[2] > 0.0f);
+
+        for (int i = 0; i < 50; ++i) {
+            cj.driving_pose(car, 1.0f, 0.0f, 0.05f);
+        }
+        assert(cj.driving.weights[0] < 1e-3f);
+        assert(cj.driving.weights[1] < 1e-3f);
+        assert(cj.driving.weights[2] < 1e-3f);
+
+        auto anim_desc = cj.driving_animation();
+        assert(anim_desc.has_value());
+        assert(anim_desc->name == "driving blend");
+        (void)anim_desc;
+
+        cj.reset_pose();
+        assert(cj.driving.weights[0] == 0.0f);
+        assert(cj.driving.weights[1] == 0.0f);
+        assert(cj.driving.weights[2] == 0.0f);
+
+        std::cout << "  ✓ seated cabin ergonomics, steering wheel weights, reverse lookback, and seated matrix passed\n";
+    }
+
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
     return 0;
 }
