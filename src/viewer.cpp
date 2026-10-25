@@ -67,7 +67,7 @@ int run_viewer(World& world) {
     }
 
     WeatherSystem weather_sys;
-    float game_time = 12.0f;
+    float game_time = 21.0f;
     bool time_advancing = false;
 
     std::cout << "[PHYS] Initializing collision and spatial partition...\n";

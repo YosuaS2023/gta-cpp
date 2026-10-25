@@ -563,6 +563,8 @@ void Car::render_lights(const Vec3& cam_pos) const {
     glDisable(GL_LIGHTING);
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_FOG);
+    glShadeModel(GL_SMOOTH);
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
 
@@ -571,12 +573,12 @@ void Car::render_lights(const Vec3& cam_pos) const {
 
         auto draw_volumetric_beam = [&](const Vec3& local_light) {
             Vec3 start = pos + r * local_light.x + f * local_light.y + u * local_light.z;
-            float beam_len = 28.0f;
-            float radius = 2.4f;
-            float dip = -0.7f;
+            float beam_len = 30.0f;
+            float radius = 2.6f;
+            float dip = -0.5f;
 
             Vec3 target = start + f * beam_len + Vec3{0.0f, 0.0f, dip};
-            float br = headlight_brightness * 0.45f;
+            float br = headlight_brightness * 0.65f;
 
             constexpr int CONE_SEGS = 8;
             constexpr float TAU = 6.2831853f;
@@ -602,13 +604,13 @@ void Car::render_lights(const Vec3& cam_pos) const {
         draw_volumetric_beam(model.headlight_l);
         draw_volumetric_beam(model.headlight_r);
 
-        float ground_z = pos.z - model.half.z * 0.85f + 0.06f;
+        float ground_z = pos.z - model.half.z * 0.75f;
         Vec3 patch_center = pos + f * 14.0f;
         patch_center.z = ground_z;
 
-        float pbr = headlight_brightness * 0.35f;
+        float pbr = headlight_brightness * 0.45f;
         glBegin(GL_TRIANGLE_FAN);
-        glColor4f(pbr * 1.0f, pbr * 0.95f, pbr * 0.82f, 1.0f);
+        glColor4f(pbr * 1.0f, pbr * 0.96f, pbr * 0.85f, 1.0f);
         glVertex3f(patch_center.x, patch_center.y, patch_center.z);
 
         glColor4f(0.0f, 0.0f, 0.0f, 0.0f);
@@ -616,8 +618,8 @@ void Car::render_lights(const Vec3& cam_pos) const {
         constexpr float TAU = 6.2831853f;
         for (int i = 0; i <= PATCH_SEGS; ++i) {
             float ang = static_cast<float>(i) * (TAU / static_cast<float>(PATCH_SEGS));
-            float cx = std::cos(ang) * 4.5f;
-            float cy = std::sin(ang) * 9.0f;
+            float cx = std::cos(ang) * 4.8f;
+            float cy = std::sin(ang) * 9.5f;
             Vec3 pt = patch_center + r * cx + f * cy;
             glVertex3f(pt.x, pt.y, pt.z);
         }
@@ -638,10 +640,10 @@ void Car::render_lights(const Vec3& cam_pos) const {
         Vec3 cam_dir = to_cam / dist;
 
         float facing = cam_dir.x * normal.x + cam_dir.y * normal.y + cam_dir.z * normal.z;
-        float view_factor = std::max(0.25f, 0.30f + 0.70f * std::max(0.0f, facing));
+        float view_factor = std::max(0.35f, 0.40f + 0.60f * std::max(0.0f, facing));
 
-        float atten = std::min(1.0f, 120.0f / (dist + 10.0f));
-        float rad = base_radius * (0.7f + 0.6f * view_factor) * (1.0f + 0.02f * std::min(dist, 50.0f));
+        float atten = std::min(1.0f, 150.0f / (dist + 8.0f));
+        float rad = base_radius * (0.8f + 0.5f * view_factor) * (1.0f + 0.015f * std::min(dist, 60.0f));
         float final_a = alpha * view_factor * atten;
 
         Vec3 cam_up{0.0f, 0.0f, 1.0f};
@@ -661,8 +663,21 @@ void Car::render_lights(const Vec3& cam_pos) const {
         constexpr int SEGMENTS = 8;
         constexpr float TAU = 6.2831853f;
 
+        float core_rad = rad * 0.32f;
         glBegin(GL_TRIANGLE_FAN);
-        glColor4f(color.x, color.y, color.z, final_a);
+        glColor4f(1.0f, 1.0f, 1.0f, final_a);
+        glVertex3f(world_pt.x, world_pt.y, world_pt.z);
+        for (int i = 0; i <= SEGMENTS; ++i) {
+            float ang = static_cast<float>(i) * (TAU / static_cast<float>(SEGMENTS));
+            float ca = std::cos(ang) * core_rad;
+            float sa = std::sin(ang) * core_rad;
+            Vec3 p = world_pt + cam_r * ca + cam_up * sa;
+            glVertex3f(p.x, p.y, p.z);
+        }
+        glEnd();
+
+        glBegin(GL_TRIANGLE_FAN);
+        glColor4f(color.x, color.y, color.z, final_a * 0.85f);
         glVertex3f(world_pt.x, world_pt.y, world_pt.z);
 
         glColor4f(0.0f, 0.0f, 0.0f, 0.0f);
@@ -677,32 +692,34 @@ void Car::render_lights(const Vec3& cam_pos) const {
     };
 
     if (headlight_brightness > 0.02f) {
-        Vec3 hl_col{1.0f, 0.96f, 0.85f};
-        draw_corona(model.headlight_l, f, hl_col, 0.35f, headlight_brightness);
-        draw_corona(model.headlight_r, f, hl_col, 0.35f, headlight_brightness);
+        Vec3 hl_col{1.0f, 0.96f, 0.82f};
+        draw_corona(model.headlight_l, f, hl_col, 0.42f, headlight_brightness);
+        draw_corona(model.headlight_r, f, hl_col, 0.42f, headlight_brightness);
     }
 
     Vec3 rear_normal = Vec3{-f.x, -f.y, -f.z};
     if (brake_lights_active) {
         Vec3 brake_col{1.0f, 0.12f, 0.08f};
-        draw_corona(model.taillight_l, rear_normal, brake_col, 0.55f, 1.0f);
-        draw_corona(model.taillight_r, rear_normal, brake_col, 0.55f, 1.0f);
+        draw_corona(model.taillight_l, rear_normal, brake_col, 0.65f, 1.0f);
+        draw_corona(model.taillight_r, rear_normal, brake_col, 0.65f, 1.0f);
     } else if (headlight_brightness > 0.02f) {
-        Vec3 tail_col{0.8f, 0.08f, 0.08f};
-        draw_corona(model.taillight_l, rear_normal, tail_col, 0.28f, headlight_brightness * 0.85f);
-        draw_corona(model.taillight_r, rear_normal, tail_col, 0.28f, headlight_brightness * 0.85f);
+        Vec3 tail_col{0.85f, 0.08f, 0.08f};
+        draw_corona(model.taillight_l, rear_normal, tail_col, 0.32f, headlight_brightness * 0.85f);
+        draw_corona(model.taillight_r, rear_normal, tail_col, 0.32f, headlight_brightness * 0.85f);
     }
 
     if (reverse_lights_active) {
-        Vec3 rev_col{0.9f, 0.95f, 1.0f};
-        draw_corona(model.reverse_light, rear_normal, rev_col, 0.32f, 0.95f);
+        Vec3 rev_col{0.92f, 0.95f, 1.0f};
+        draw_corona(model.reverse_light, rear_normal, rev_col, 0.38f, 0.95f);
     }
 
+    glEnable(GL_FOG);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glEnable(GL_CULL_FACE);
     glEnable(GL_TEXTURE_2D);
+    glShadeModel(GL_FLAT);
 }
 
 VehicleManager VehicleManager::load(World& world, GlGpu& gpu) {
