@@ -27,6 +27,9 @@ public:
     float lift = 0.0f;
     Vec2 bind_xy{0.0f, 0.0f};
 
+    std::string motion_key = "idle";
+    float motion_t = 0.0f;
+
     std::optional<std::vector<std::vector<Vec3>>> blend_from;
     float blend_t = 0.18f;
     std::string gait = "idle";
@@ -43,6 +46,9 @@ public:
     void movement_pose(bool crouched, bool airborne, float dt);
     bool request_jump(bool grounded);
     bool take_jump_launch(bool grounded, float dt);
+    bool act(std::string_view key);
+    bool jump_active() const;
+    void reset_pose();
 
     Mat4 matrix(Vec3 feet) const;
     std::vector<std::vector<Vec3>> posed();

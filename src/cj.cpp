@@ -158,8 +158,10 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     find_anim("crouch_walk", {"GunCrouchFwd"});
     find_anim("jump", {"JUMP_glide"});
     find_anim("jump_launch", {"JUMP_launch"});
+    find_anim("jump_launch_r", {"JUMP_launch_R"});
     find_anim("jump_land", {"JUMP_land"});
     find_anim("fall", {"FALL_glide"});
+    find_anim("fall_land", {"FALL_land"});
 
     std::vector<Vec3> all_bind;
     for (const auto& p : parts) {
@@ -210,7 +212,7 @@ void Cj::update(Vec2 vel, float dt) {
     gait = std::string(new_gait);
     movement_speed = speed;
 
-    if (!action.has_value()) {
+    if (motion_key == "idle" && !action.has_value()) {
         transition(gait, 0.0f);
         auto it = clips.find(clip);
         if (it != clips.end()) {
@@ -236,14 +238,10 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
     jump_airborne = airborne;
 
     if (landed) {
+        const char* land_key = (movement_speed > 3.0f) ? "jump_land" : "fall_land";
         jump_launched = false;
         if (!action.has_value()) {
-            std::string land_key = (movement_speed > 3.0f) ? "jump_land" : "fall";
-            if (clips.find(land_key) != clips.end()) {
-                action = land_key;
-                action_t = 0.0f;
-                transition(land_key, 0.0f);
-            }
+            act(land_key);
         }
     }
 
@@ -257,6 +255,7 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
             return;
         }
         action = std::nullopt;
+        motion_key = "idle";
         transition(gait, 0.0f);
     }
 
@@ -266,28 +265,80 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
     } else if (crouched) {
         key = (movement_speed > 0.3f) ? "crouch_walk" : "crouch";
     } else {
-        transition(gait, 0.0f);
+        if (motion_key != "idle") {
+            motion_key = "idle";
+            transition(gait, 0.0f);
+        }
         return;
     }
 
     auto it = clips.find(key);
     if (it != clips.end()) {
-        transition(key, t);
-        float dur = it->second.duration();
-        if (key == "crouch" || key == "jump" || key == "fall") {
-            t = std::min(t + dt, dur);
-        } else {
-            t = std::fmod(t + dt, dur);
+        float anim_duration = it->second.duration();
+        if (motion_key != key) {
+            motion_t = 0.0f;
+            motion_key = key;
         }
+        transition(key, motion_t);
+        if (key == "crouch" || key == "jump" || key == "fall") {
+            motion_t = std::min(motion_t + dt, anim_duration);
+        } else {
+            motion_t = std::fmod(motion_t + dt, anim_duration);
+        }
+        t = motion_t;
     }
+}
+
+bool Cj::act(std::string_view key_sv) {
+    std::string key(key_sv);
+    if (key.rfind("jump_launch", 0) != 0) {
+        jump_pending = false;
+    }
+    if (clips.find(key) == clips.end()) return false;
+    motion_key = "idle";
+    action = key;
+    action_t = 0.0f;
+    transition(key, 0.0f);
+    clip = key;
+    t = 0.0f;
+    return true;
+}
+
+bool Cj::jump_active() const {
+    if (jump_pending || jump_airborne) return true;
+    if (action.has_value()) {
+        if (action->rfind("jump_", 0) == 0 || *action == "fall_land") return true;
+    }
+    return false;
+}
+
+void Cj::reset_pose() {
+    jump_pending = false;
+    jump_airborne = false;
+    jump_launched = false;
+    action = std::nullopt;
+    action_t = 0.0f;
+    motion_key = "idle";
+    gait = "idle";
+    clip = "idle";
+    t = 0.0f;
+    blend_from = std::nullopt;
+    blend_t = MOVE_BLEND_TIME;
 }
 
 bool Cj::request_jump(bool grounded) {
     if (!grounded || action.has_value() || jump_pending) return false;
-    if (clips.find("jump_launch") == clips.end()) return false;
-    action = "jump_launch";
-    action_t = 0.0f;
-    transition("jump_launch", 0.0f);
+    float phase = 0.0f;
+    if (clip == "walk" || clip == "run" || clip == "sprint") {
+        auto it = clips.find(clip);
+        if (it != clips.end()) {
+            float dur = std::max(0.001f, it->second.duration());
+            float frac = (t / dur) + 0.367f;
+            phase = frac - std::floor(frac);
+        }
+    }
+    const char* key = (phase >= 0.5f && clips.find("jump_launch_r") != clips.end()) ? "jump_launch_r" : "jump_launch";
+    if (!act(key)) return false;
     jump_pending = true;
     return true;
 }
@@ -299,13 +350,13 @@ bool Cj::take_jump_launch(bool grounded, float dt) {
         action = std::nullopt;
         return false;
     }
-    if (!action.has_value() || action->find("jump_launch") != 0) {
+    if (!action.has_value() || action->rfind("jump_launch", 0) != 0) {
         jump_pending = false;
         return false;
     }
     auto it = clips.find(*action);
     float dur = (it != clips.end()) ? it->second.duration() : 0.0f;
-    if (action_t + std::max(0.0f, dt) + 1e-5f >= dur) {
+    if (action_t + std::max(0.0f, dt) + 1e-6f >= dur) {
         jump_pending = false;
         jump_launched = true;
         return true;

@@ -258,20 +258,19 @@ int run_viewer(World& world) {
             if (is_key_down('A')) { wish.x -= right2.x * speed; wish.y -= right2.y * speed; }
             if (is_key_down('D')) { wish.x += right2.x * speed; wish.y += right2.y * speed; }
 
-            bool jump = keys.pressed(VK_SPACE);
+            bool pressed = keys.pressed(VK_SPACE);
             walker.crouched = is_key_down('C');
 
             if (cj) {
-                if (jump) cj->request_jump(walker.grounded);
-                if (cj->take_jump_launch(walker.grounded, dt)) {
-                    walker.step(phys, world, wish, true, dt);
-                } else {
-                    walker.step(phys, world, wish, false, dt);
+                if (pressed && cj->request_jump(walker.grounded)) {
+                    walker.crouched = false;
                 }
-                cj->update(wish, dt);
+                bool jump = cj->take_jump_launch(walker.grounded, dt);
+                walker.step(phys, world, wish, jump, dt);
+                cj->update(walker.velocity, dt);
                 cj->movement_pose(walker.crouched, !walker.grounded, dt);
             } else {
-                walker.step(phys, world, wish, jump, dt);
+                walker.step(phys, world, wish, pressed, dt);
             }
 
             Vec3 pivot{walker.feet.x, walker.feet.y, walker.feet.z + (walker.crouched ? 1.0f : 1.6f)};

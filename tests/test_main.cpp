@@ -9,6 +9,7 @@
 #include "sa/world.hpp"
 #include "sa/ifp.hpp"
 #include "sa/ped.hpp"
+#include "sa/cj.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -513,6 +514,59 @@ int main() {
         assert(std::abs(posed[0].z) < 1e-4f);
 
         std::cout << "  ✓ ped linear blend skinning and forward kinematics passed\n";
+    }
+
+    {
+        sa::Cj cj;
+        auto make_clip = [](const std::string& name, float dur) {
+            sa::Keyframe k0{0.0f, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{0.0f, 0.0f, 0.0f}};
+            sa::Keyframe k1{dur, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{0.0f, 0.0f, 0.0f}};
+            sa::BoneTrack bt{"root", 0, {k0, k1}};
+            return sa::Animation{name, {bt}};
+        };
+
+        cj.clips["idle"] = make_clip("idle", 1.0f);
+        cj.clips["walk"] = make_clip("walk", 1.0f);
+        cj.clips["run"] = make_clip("run", 1.0f);
+        cj.clips["jump_launch"] = make_clip("jump_launch", 0.3f);
+        cj.clips["jump_launch_r"] = make_clip("jump_launch_r", 0.3f);
+        cj.clips["jump"] = make_clip("jump", 0.5f);
+        cj.clips["jump_land"] = make_clip("jump_land", 0.4f);
+        cj.clips["fall"] = make_clip("fall", 0.5f);
+        cj.clips["fall_land"] = make_clip("fall_land", 0.4f);
+
+        cj.reset_pose();
+        assert(cj.request_jump(true));
+        assert(cj.jump_pending);
+        assert(cj.clip == "jump_launch" || cj.clip == "jump_launch_r");
+
+        float dt = 0.1f;
+        assert(!cj.take_jump_launch(true, dt));
+        cj.update({0.0f, 0.0f}, dt);
+        cj.movement_pose(false, false, dt);
+        assert(!cj.take_jump_launch(true, dt));
+        cj.update({0.0f, 0.0f}, dt);
+        cj.movement_pose(false, false, dt);
+
+        assert(cj.take_jump_launch(true, dt));
+        assert(cj.jump_launched);
+        cj.update({0.0f, 0.0f}, dt);
+        cj.movement_pose(false, true, dt);
+        assert(cj.clip == "jump");
+
+        cj.update({0.0f, 0.0f}, dt);
+        assert(cj.clip == "jump");
+        cj.movement_pose(false, true, dt);
+        assert(cj.clip == "jump");
+
+        cj.update({0.0f, 0.0f}, dt);
+        cj.movement_pose(false, false, dt);
+        assert(cj.clip == "fall_land");
+
+        cj.movement_pose(false, false, 0.5f);
+        assert(cj.clip == "idle");
+
+        std::cout << "  ✓ cj jump launch, airborne glide, and landing contact sequence passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
