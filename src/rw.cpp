@@ -483,8 +483,8 @@ std::optional<Model> parse_dff(std::span<const uint8_t> d) {
             for (auto& l : g.lights) {
                 Vec3 v = l.pos;
                 l.pos.x = v.x * m[0][0] + v.y * m[1][0] + v.z * m[2][0] + m[3][0];
-                l.pos.y = v.x * m[0][1] + v.y * m[1][1] + v.z * m[2][1] + m[3][0];
-                l.pos.z = v.x * m[0][2] + v.y * m[1][2] + v.z * m[2][2] + m[3][0];
+                l.pos.y = v.x * m[0][1] + v.y * m[1][1] + v.z * m[2][1] + m[3][1];
+                l.pos.z = v.x * m[0][2] + v.y * m[1][2] + v.z * m[2][2] + m[3][2];
             }
         }
         model.geoms.push_back(std::move(g));

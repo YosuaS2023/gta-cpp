@@ -358,10 +358,18 @@ void Cj::stop_aim() {
 }
 
 void Cj::movement_pose(bool crouched, bool airborne, float dt) {
+    movement_pose_with_depth(crouched, airborne, false, false, dt);
+}
+
+void Cj::movement_pose_with_depth(bool crouched, bool airborne, bool swimming, bool underwater, float dt) {
     aim_pitch += (0.0f - aim_pitch) * std::min(1.0f, 15.0f * dt);
 
-    bool landed = jump_airborne && !airborne;
-    jump_airborne = airborne;
+    bool landed = jump_airborne && !airborne && !swimming;
+    jump_airborne = airborne && !swimming;
+    if (swimming) {
+        jump_pending = false;
+        jump_launched = false;
+    }
 
     if (landed) {
         const char* land_key = (movement_speed > 3.0f) ? "jump_land" : "fall_land";
@@ -377,7 +385,12 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
         action_t += std::max(0.0f, dt);
         auto it = clips.find(*action);
         float dur = (it != clips.end()) ? it->second.duration() : 0.0f;
-        if (action_t < dur) {
+        if (*action == "die") {
+            clip = *action;
+            t = std::min(action_t, dur);
+            return;
+        }
+        if (!swimming && action_t < dur) {
             clip = *action;
             t = action_t;
             return;
@@ -388,7 +401,15 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
     }
 
     std::string key = "idle";
-    if (airborne) {
+    if (swimming) {
+        if (underwater && clips.find("swim_under") != clips.end()) {
+            key = "swim_under";
+        } else if (movement_speed < 0.3f && clips.find("swim_idle") != clips.end()) {
+            key = "swim_idle";
+        } else {
+            key = "swim";
+        }
+    } else if (airborne) {
         key = (jump_launched || clips.find("fall") == clips.end()) ? "jump" : "fall";
     } else if (crouched) {
         key = (movement_speed > 0.3f) ? "crouch_walk" : "crouch";
@@ -405,17 +426,19 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
     auto it = clips.find(key);
     if (it != clips.end()) {
         float anim_duration = it->second.duration();
-        if (motion_key != key) {
-            motion_t = 0.0f;
-            motion_key = key;
+        if (anim_duration > 0.0f) {
+            if (motion_key != key) {
+                motion_t = 0.0f;
+                motion_key = key;
+            }
+            transition(key, motion_t);
+            if (key == "crouch" || key == "jump" || key == "fall") {
+                motion_t = std::min(motion_t + dt, anim_duration);
+            } else {
+                motion_t = std::fmod(motion_t + dt, anim_duration);
+            }
+            t = motion_t;
         }
-        transition(key, motion_t);
-        if (key == "crouch" || key == "jump" || key == "fall") {
-            motion_t = std::min(motion_t + dt, anim_duration);
-        } else {
-            motion_t = std::fmod(motion_t + dt, anim_duration);
-        }
-        t = motion_t;
     }
     aim_overlay = std::nullopt;
     recoil_timer = 0.0f;

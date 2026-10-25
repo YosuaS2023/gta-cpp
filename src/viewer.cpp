@@ -12,9 +12,12 @@
 #include "sa/vehaudio.hpp"
 #include "sa/surface.hpp"
 #include "sa/combat.hpp"
+#include "sa/water.hpp"
+#include "sa/fx.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
+#include <fstream>
 #include <chrono>
 #include <string>
 
@@ -185,6 +188,25 @@ int run_viewer(World& world) {
     combat.give(355, 150);
     combat.give(356, 150);
     std::cout << "[+] Combat ready: " << combat.weapons.size() << " weapons loaded\n";
+
+    std::cout << "[WATER] Loading water polygons from data/water.dat...\n";
+    std::vector<WaterPoly> water_polys;
+    auto water_path = resolve_path(world.root, "data/water.dat");
+    if (water_path) {
+        std::ifstream wf(*water_path, std::ios::binary);
+        if (wf.is_open()) {
+            std::string text((std::istreambuf_iterator<char>(wf)), std::istreambuf_iterator<char>());
+            water_polys = parse_water(text);
+            std::cout << "[+] Loaded " << water_polys.size() << " water polygons from water.dat\n";
+        }
+    }
+    std::cout << "[FX] Initializing particle textures and visual effects...\n";
+    Fx fx = Fx::load(world.root, gpu, std::move(water_polys));
+
+    std::vector<bool> traffic_light_defs(world.defs.size(), false);
+    for (size_t i = 0; i < world.defs.size(); ++i) {
+        traffic_light_defs[i] = is_traffic_light(world.defs[i].model);
+    }
 
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
@@ -471,6 +493,12 @@ int run_viewer(World& world) {
 
             car.step(phys, world, throttle, steer_in, handbrake, dt, &veh_mgr.tire_fx);
 
+            auto car_water = surface(fx.water_polys(), car.pos.x, car.pos.y);
+            if (car_water.has_value() && car.pos.z < *car_water) {
+                car.speed *= std::max(0.0f, 1.0f - 2.5f * dt);
+                car.vertical_speed *= std::max(0.0f, 1.0f - 3.0f * dt);
+            }
+
             float v = std::abs(car.speed);
             float rev = (std::fmod(v, 14.0f) / 14.0f) * 0.6f + std::min(v / 50.0f, 0.4f);
             audio.set_engine_state(std::make_pair(rev, std::abs(throttle)));
@@ -542,28 +570,79 @@ int run_viewer(World& world) {
             bool pressed = keys.pressed(VK_SPACE);
             walker.crouched = is_key_down('C');
 
+            auto surf_z = surface(fx.water_polys(), walker.feet.x, walker.feet.y);
+            std::optional<float> water_surface;
+            if (surf_z.has_value()) {
+                float z = *surf_z;
+                if (walker.feet.z < z - 0.6f) {
+                    auto g = phys.ground(world, {walker.feet.x, walker.feet.y, z + 0.5f}, 2.0f);
+                    if (!g.has_value() || *g < z - 0.6f) {
+                        water_surface = z;
+                    }
+                }
+            }
+
+            static float s_swim_sound_distance = 0.0f;
+            bool underwater = false;
+
+            if (water_surface.has_value()) {
+                float z = *water_surface;
+                float vertical = 0.0f;
+                if (is_key_down(VK_SPACE)) vertical += 1.0f;
+                if (is_key_down('C')) vertical -= 1.0f;
+                walker.crouched = false;
+                Vec3 before_step = walker.feet;
+                walker.swim_depth(phys, world, wish, z, vertical, dt);
+                underwater = (walker.feet.z + 1.45f < z - 0.1f);
+                float moved = std::sqrt((walker.feet.x - before_step.x) * (walker.feet.x - before_step.x) +
+                                        (walker.feet.y - before_step.y) * (walker.feet.y - before_step.y));
+                s_swim_sound_distance += moved;
+                if (s_swim_sound_distance >= 1.25f) {
+                    audio.footstep(0, true, is_key_down(VK_SHIFT), walker.feet, cam_pos);
+                    s_swim_sound_distance = std::fmod(s_swim_sound_distance, 1.25f);
+                }
+            } else {
+                s_swim_sound_distance = 0.0f;
+                if (walker.swimming) {
+                    if (surf_z.has_value()) {
+                        if (auto g = phys.ground(world, {walker.feet.x, walker.feet.y, *surf_z + 0.5f}, 2.0f)) {
+                            walker.feet.z = *g;
+                        }
+                    }
+                }
+                walker.swimming = false;
+
+                bool jump = false;
+                if (cj) {
+                    if (pressed && cj->request_jump(walker.grounded)) {
+                        walker.crouched = false;
+                    }
+                    jump = cj->take_jump_launch(walker.grounded, dt);
+                } else {
+                    jump = pressed;
+                }
+                walker.step(phys, world, wish, jump, dt);
+            }
+
+            hud.swimming = walker.swimming;
+
             if (cj) {
                 std::string previous_clip = cj->clip;
                 float previous_t = cj->t;
 
-                if (pressed && cj->request_jump(walker.grounded)) {
-                    walker.crouched = false;
-                }
-                bool jump = cj->take_jump_launch(walker.grounded, dt);
-                walker.step(phys, world, wish, jump, dt);
                 cj->update(walker.velocity, dt);
 
-                bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0;
-                if (aiming || firing) {
+                bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && !walker.swimming;
+                if ((aiming || firing) && !walker.swimming) {
                     cj->aim_pitch = cam_pitch;
                     cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
                     cj->heading = cam_yaw;
                 } else {
-                    cj->movement_pose(walker.crouched, !walker.grounded, dt);
+                    cj->movement_pose_with_depth(walker.crouched, !walker.grounded, walker.swimming, underwater, dt);
                 }
 
                 size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
-                if (foot_contacts > 0 && walker.grounded) {
+                if (foot_contacts > 0 && walker.grounded && !walker.swimming) {
                     uint8_t material = 0;
                     if (auto hit = phys.ground_contact(world, {walker.feet.x, walker.feet.y, walker.feet.z + 0.45f}, 0.8f)) {
                         material = hit->material;
@@ -781,6 +860,18 @@ int run_viewer(World& world) {
             effective_fog_far, effective_fog_start,
             draws
         );
+
+        glMatrixMode(GL_PROJECTION);
+        glLoadMatrixf(proj_mat.data());
+        glMatrixMode(GL_MODELVIEW);
+        glLoadMatrixf(view_mat.data());
+        fx.draw_water(cam_pos, game_time, sky.water, sky.light_mult);
+
+        std::vector<Light> coronas;
+        if (streamer.area == 0 && (streamer.hour >= 20 || streamer.hour < 6)) {
+            coronas = frame_lights(streamer, draws, cam_pos, 300, traffic_light_defs);
+        }
+        fx.draw_lights(coronas, cam_pos, right, up);
 
         if (!veh_mgr.cars.empty() || veh_mgr.tire_fx.active_skid_points() > 0 || veh_mgr.tire_fx.active_particles() > 0) {
             glMatrixMode(GL_PROJECTION);

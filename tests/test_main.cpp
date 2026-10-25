@@ -20,7 +20,11 @@
 #include "sa/audio.hpp"
 #include "sa/vehaudio.hpp"
 #include "sa/combat.hpp"
+#include "sa/water.hpp"
+#include "sa/fx.hpp"
+#include "sa/stream.hpp"
 #include <iostream>
+#include <fstream>
 #include <cassert>
 #include <cstring>
 #include <cmath>
@@ -1496,6 +1500,139 @@ int main() {
         assert(cj.aim_pitch == 0.0f);
 
         std::cout << "  ✓ Weapon Recoil Playback, 8-way Strafe Aiming, Shell Casings & Impact Sparks passed\n";
+    }
+
+    // ---------------------------------------------------------
+    // Test 26: Water Surface, water.dat Parsing, Elevation Query & Fx Coronas
+    // ---------------------------------------------------------
+    {
+        using namespace sa;
+        std::cout << "[Test 26] Testing Water Surface, water.dat parsing, elevation query, and Fx...\n";
+
+        auto make_row = [](size_t n, const std::string& flags) -> std::string {
+            const char* v = "1 2 3 -0.5 0.25 0.75 0.125";
+            std::string res;
+            for (size_t i = 0; i < n; ++i) {
+                if (!res.empty()) res += " ";
+                res += v;
+            }
+            res += " " + flags;
+            return res;
+        };
+
+        // 1. Parsing triangles, quads, flags, comments, and processed header
+        std::string sample = "\xEF\xBB\xBFprocessed\n# comment\n" + make_row(3, "3") + " // triangle\n" + make_row(4, "17") + " # quad\n";
+        auto polys = parse_water(sample);
+        assert(polys.size() == 2);
+        assert(polys[0].vertices.size() == 3);
+        assert(polys[1].vertices.size() == 4);
+        assert(polys[0].flags == 3);
+        assert(polys[1].flags == 17);
+        assert((polys[0].vertices[0] == WaterVertex{Vec3{1.0f, 2.0f, 3.0f}, Vec2{-0.5f, 0.25f}, 0.75f, 0.125f}));
+
+        // 2. Malformed rows skip without losing following valid polygon
+        std::string good = make_row(3, "1");
+        std::vector<std::string> malformed_cases = {
+            make_row(2, "1"),
+            make_row(5, "1"),
+            make_row(3, "-1"),
+            make_row(3, "1.0"),
+            make_row(3, "4294967296"),
+            make_row(3, "nan"),
+            "1 2 NaN -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1",
+            "1 2 1e99 -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1",
+            "bad 2 3 -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1 2 3 -0.5 0.25 0.75 0.125 1"
+        };
+        for (const auto& b : malformed_cases) {
+            std::string combined = b + "\n" + good;
+            auto parsed = parse_water(combined);
+            assert(parsed.size() == 1);
+        }
+
+        // 3. Surface elevation query with barycentric interpolation over triangle strip
+        // Quad with vertices in strip order: (0, 0, 5), (10, 0, 5), (0, 10, 15), (10, 10, 15)
+        WaterPoly qpoly;
+        qpoly.flags = 1; // bit 0 visible
+        qpoly.vertices = {
+            WaterVertex{Vec3{0.0f, 0.0f, 5.0f}, Vec2{0.0f, 0.0f}, 0.0f, 0.0f},
+            WaterVertex{Vec3{10.0f, 0.0f, 5.0f}, Vec2{0.0f, 0.0f}, 0.0f, 0.0f},
+            WaterVertex{Vec3{0.0f, 10.0f, 15.0f}, Vec2{0.0f, 0.0f}, 0.0f, 0.0f},
+            WaterVertex{Vec3{10.0f, 10.0f, 15.0f}, Vec2{0.0f, 0.0f}, 0.0f, 0.0f}
+        };
+        std::vector<WaterPoly> test_polys = {qpoly};
+
+        // Midpoint at (5, 5) -> elevation should be 10.0f
+        auto mid_surf = surface(test_polys, 5.0f, 5.0f);
+        assert(mid_surf.has_value());
+        assert(std::abs(*mid_surf - 10.0f) < 1e-3f);
+
+        // Point outside the quad -> nullopt
+        auto out_surf = surface(test_polys, 15.0f, 15.0f);
+        assert(!out_surf.has_value());
+
+        // Invisible polygon (flags & 1 == 0) -> nullopt
+        test_polys[0].flags = 2;
+        assert(!surface(test_polys, 5.0f, 5.0f).has_value());
+        test_polys[0].flags = 1;
+
+        // 4. Real water.dat test if available
+        const char* candidate_dirs[] = {
+            "C:/GTA SA/Polos - Copy",
+            "samples"
+        };
+        for (const char* dir : candidate_dirs) {
+            std::filesystem::path p = std::filesystem::path(dir) / "data" / "water.dat";
+            if (!std::filesystem::exists(p)) {
+                p = std::filesystem::path(dir) / "water.dat";
+            }
+            if (std::filesystem::exists(p)) {
+                std::ifstream wf(p, std::ios::binary);
+                if (wf.is_open()) {
+                    std::string text((std::istreambuf_iterator<char>(wf)), std::istreambuf_iterator<char>());
+                    auto real_water = parse_water(text);
+                    assert(real_water.size() == 307);
+                    size_t quads = 0, tris = 0;
+                    for (const auto& wp : real_water) {
+                        if (wp.vertices.size() == 4) ++quads;
+                        else if (wp.vertices.size() == 3) ++tris;
+                    }
+                    assert(quads == 301);
+                    assert(tris == 6);
+                    assert(real_water[0].vertices[0].position.x == -1584.0f);
+                    assert(real_water[0].vertices[0].position.y == -1826.0f);
+                    assert(real_water[0].vertices[0].position.z == 0.0f);
+                    std::cout << "  ✓ Authentic water.dat verified: " << real_water.size()
+                              << " polygons (" << quads << " quads, " << tris << " triangles)\n";
+                    break;
+                }
+            }
+        }
+
+        // 5. Light & Fx coronas test
+        Light test_light{Vec3{100.0f, 200.0f, 10.0f}, Color4{255, 200, 50, 255}, 1.5f};
+        assert(test_light.size == 1.5f);
+        Fx fx(test_polys, 0, 0);
+        assert(fx.water_polys().size() == 1);
+        assert(fx.water_texture() == 0);
+        assert(fx.corona_texture() == 0);
+
+        // 6. Traffic lights detection
+        assert(is_traffic_light("trafficlight1"));
+        assert(is_traffic_light("mtraffic_2"));
+        assert(is_traffic_light("vgsstriptlights1"));
+        assert(!is_traffic_light("infernus"));
+
+        // 7. CJ swimming animation clip selection
+        Cj cj;
+        cj.clips["swim"] = Animation{};
+        cj.clips["swim_under"] = Animation{};
+        cj.clips["swim_idle"] = Animation{};
+        cj.movement_pose_with_depth(false, false, true, false, 0.05f);
+        assert(cj.clip == "swim");
+        cj.movement_pose_with_depth(false, false, true, true, 0.05f);
+        assert(cj.clip == "swim_under");
+
+        std::cout << "  ✓ Water Surface, water.dat parsing, elevation query, and Fx coronas passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

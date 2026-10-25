@@ -42,6 +42,8 @@ add_library(sa_core STATIC
     src/vehaudio.cpp
     src/audio.cpp
     src/combat.cpp
+    src/water.cpp
+    src/fx.cpp
 )
 
 target_include_directories(sa_core PUBLIC

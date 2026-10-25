@@ -30,6 +30,7 @@ bool ViewFrustum::sees(const Vec3& c, float r) const {
 
 Streamer::Streamer(const World& world) {
     slots.resize(world.defs.size());
+    lights.resize(world.defs.size());
 }
 
 const std::unordered_map<std::string, uint32_t>* Streamer::get_txd(World& world, GlGpu& gpu, const std::string& name) {
@@ -124,6 +125,12 @@ void Streamer::load_def(World& world, GlGpu& gpu, size_t def) {
     }
 
     slots[def] = ModelSlot{SlotState::Loaded, handle, night_handle, center, radius};
+    lights[def].clear();
+    for (const auto& g : model->geoms) {
+        for (const auto& l : g.lights) {
+            lights[def].push_back(l);
+        }
+    }
     ++loaded;
 }
 
@@ -241,6 +248,71 @@ std::vector<DrawCmd> Streamer::frame(World& world, GlGpu& gpu, const ViewFrustum
     }
 
     return draws;
+}
+
+bool is_traffic_light(std::string_view model) {
+    auto starts_with_ci = [](std::string_view str, std::string_view prefix) {
+        if (str.size() < prefix.size()) return false;
+        for (size_t i = 0; i < prefix.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(str[i])) != std::tolower(static_cast<unsigned char>(prefix[i]))) return false;
+        }
+        return true;
+    };
+    auto eq_ci = [](std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+        }
+        return true;
+    };
+    return starts_with_ci(model, "trafficlight") ||
+           starts_with_ci(model, "mtraffic") ||
+           eq_ci(model, "vgsstriptlights1");
+}
+
+std::vector<Light> frame_lights(
+    const Streamer& s,
+    std::span<const DrawCmd> draws,
+    const Vec3& eye,
+    size_t max_count,
+    const std::vector<bool>& skip
+) {
+    struct DistLight {
+        float dist_sq;
+        Light light;
+    };
+
+    std::vector<DistLight> out;
+    for (const auto& d : draws) {
+        if (!skip.empty() && d.def < skip.size() && skip[d.def]) continue;
+        if (d.def >= s.lights.size()) continue;
+
+        for (const auto& l : s.lights[d.def]) {
+            Vec3 w = xform_mat(d.mat, l.pos);
+            float dx = w.x - eye.x;
+            float dy = w.y - eye.y;
+            float dz = w.z - eye.z;
+            float dist_sq = dx * dx + dy * dy + dz * dz;
+            if (dist_sq < 500.0f * 500.0f) {
+                out.push_back({dist_sq, Light{w, l.color, l.corona}});
+            }
+        }
+    }
+
+    std::sort(out.begin(), out.end(), [](const DistLight& a, const DistLight& b) {
+        return a.dist_sq < b.dist_sq;
+    });
+
+    if (out.size() > max_count) {
+        out.resize(max_count);
+    }
+
+    std::vector<Light> res;
+    res.reserve(out.size());
+    for (auto& item : out) {
+        res.push_back(std::move(item.light));
+    }
+    return res;
 }
 
 }

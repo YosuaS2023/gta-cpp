@@ -62,6 +62,7 @@ public:
 
     void update(Vec2 vel, float dt);
     void movement_pose(bool crouched, bool airborne, float dt);
+    void movement_pose_with_depth(bool crouched, bool airborne, bool swimming, bool underwater, float dt);
     bool request_jump(bool grounded);
     bool take_jump_launch(bool grounded, float dt);
     bool act(std::string_view key);

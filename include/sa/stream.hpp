@@ -2,6 +2,8 @@
 #include "math.hpp"
 #include "world.hpp"
 #include "gl.hpp"
+#include "fx.hpp"
+#include <span>
 #include <vector>
 #include <unordered_map>
 #include <string>
@@ -46,6 +48,7 @@ public:
     uint32_t find_texture(World& world, GlGpu& gpu, const std::string& txd_name, const std::string& tex_name);
 
     std::vector<ModelSlot> slots;
+    std::vector<std::vector<LightFx>> lights;
     std::unordered_map<std::string, std::optional<std::unordered_map<std::string, uint32_t>>> txds;
     std::vector<std::string> failures;
     size_t loaded = 0;
@@ -56,5 +59,15 @@ public:
     int32_t area = 0;
     float night = 0.0f;
 };
+
+bool is_traffic_light(std::string_view model);
+
+std::vector<Light> frame_lights(
+    const Streamer& s,
+    std::span<const DrawCmd> draws,
+    const Vec3& eye,
+    size_t max_count = 300,
+    const std::vector<bool>& skip = {}
+);
 
 }

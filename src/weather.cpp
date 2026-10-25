@@ -107,10 +107,10 @@ WeatherSky WeatherSystem::update(const TimeCycle& timecyc, const Vec3& camera_po
     sky.object_ambient = {blended.object_ambient.x / 255.0f, blended.object_ambient.y / 255.0f, blended.object_ambient.z / 255.0f};
     sky.directional = {blended.directional.x / 255.0f, blended.directional.y / 255.0f, blended.directional.z / 255.0f};
 
-    sky.water[0] = blended.water[0] / 255.0f;
-    sky.water[1] = blended.water[1] / 255.0f;
-    sky.water[2] = blended.water[2] / 255.0f;
-    sky.water[3] = blended.water[3] / 255.0f;
+    sky.water[0] = static_cast<float>(blended.water[0]);
+    sky.water[1] = static_cast<float>(blended.water[1]);
+    sky.water[2] = static_cast<float>(blended.water[2]);
+    sky.water[3] = static_cast<float>(blended.water[3]);
 
     sky.far_clip = blended.far_clip;
     sky.fog_start = blended.fog_start;
