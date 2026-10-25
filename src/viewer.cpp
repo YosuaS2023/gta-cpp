@@ -8,6 +8,9 @@
 #include "sa/weather.hpp"
 #include "sa/hud.hpp"
 #include "sa/game_paths.hpp"
+#include "sa/audio.hpp"
+#include "sa/vehaudio.hpp"
+#include "sa/surface.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -165,6 +168,11 @@ int run_viewer(World& world) {
         std::cout << "[+] HUD ready: fonts loaded, " << hud.radar.size() << " radar tiles decoded\n";
     }
 
+    std::cout << "[AUDIO] Initializing GTA SA audio engine and SFX banks...\n";
+    AudioEngine audio(world.root);
+    std::cout << "[+] Audio engine ready (" << (audio.is_original() ? "authentic GTA SA SFX banks" : "procedural synth fallback") << ")\n";
+    float last_car_hp = 1000.0f;
+
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
 
@@ -287,7 +295,11 @@ int run_viewer(World& world) {
                     walker.feet = exit_pos;
                     walker.velocity = {0.0f, 0.0f};
                     walker.vz = 0.0f;
+                    audio.play_at(Sfx::DoorClose, car.pos, cam_pos, 25.0f, 0.8f);
                 }
+                audio.set_vehicle(std::nullopt);
+                audio.set_engine_state(std::nullopt);
+                audio.set_horn(false);
                 driving_car = std::nullopt;
                 walking_mode = true;
                 if (cj) {
@@ -314,12 +326,23 @@ int run_viewer(World& world) {
                     if (cj) {
                         cj->snap_sit(veh_mgr.cars[*best_car].yaw);
                     }
+                    int32_t model_id = veh_mgr.defs[veh_mgr.cars[*best_car].def_index].id;
+                    audio.set_vehicle(model_id);
+                    audio.play_at(Sfx::DoorOpen, veh_mgr.cars[*best_car].pos, cam_pos, 25.0f, 0.8f);
+                    last_car_hp = veh_mgr.cars[*best_car].health;
                 }
             }
         }
 
         if (keys.pressed('V')) {
             if (driving_car.has_value()) {
+                if (*driving_car < veh_mgr.cars.size()) {
+                    auto& car = veh_mgr.cars[*driving_car];
+                    audio.play_at(Sfx::DoorClose, car.pos, cam_pos, 25.0f, 0.8f);
+                }
+                audio.set_vehicle(std::nullopt);
+                audio.set_engine_state(std::nullopt);
+                audio.set_horn(false);
                 driving_car = std::nullopt;
                 walking_mode = true;
             } else {
@@ -411,6 +434,24 @@ int run_viewer(World& world) {
 
             car.step(phys, world, throttle, steer_in, handbrake, dt, &veh_mgr.tire_fx);
 
+            float v = std::abs(car.speed);
+            float rev = (std::fmod(v, 14.0f) / 14.0f) * 0.6f + std::min(v / 50.0f, 0.4f);
+            audio.set_engine_state(std::make_pair(rev, std::abs(throttle)));
+
+            bool horn_on = is_key_down('H') || is_key_down('G') || is_key_down(VK_CAPITAL);
+            audio.set_horn(horn_on);
+
+            if (car.grounded && (std::abs(car.lateral_speed) > 2.2f || (handbrake && v > 2.0f))) {
+                float slip_intensity = std::clamp((std::abs(car.lateral_speed) - 1.8f) / 6.0f + (handbrake ? 0.3f : 0.0f), 0.1f, 0.6f);
+                audio.tire_skid(car.pos, cam_pos, slip_intensity);
+            }
+
+            if (car.health < last_car_hp - 2.0f && last_car_hp <= 1000.0f) {
+                float crash_intensity = std::clamp((last_car_hp - car.health) / 15.0f, 0.3f, 1.0f);
+                audio.crash(car.pos, cam_pos, crash_intensity);
+            }
+            last_car_hp = car.health;
+
             if (cj) {
                 cj->driving_pose(car, throttle, 0.0f, dt);
             }
@@ -436,6 +477,10 @@ int run_viewer(World& world) {
             };
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
         } else if (walking_mode) {
+            audio.set_vehicle(std::nullopt);
+            audio.set_engine_state(std::nullopt);
+            audio.set_horn(false);
+
             float cy = std::cos(cam_yaw);
             float sy = std::sin(cam_yaw);
             float f = 0.0f, r = 0.0f;
@@ -456,6 +501,9 @@ int run_viewer(World& world) {
             walker.crouched = is_key_down('C');
 
             if (cj) {
+                std::string previous_clip = cj->clip;
+                float previous_t = cj->t;
+
                 if (pressed && cj->request_jump(walker.grounded)) {
                     walker.crouched = false;
                 }
@@ -463,6 +511,18 @@ int run_viewer(World& world) {
                 walker.step(phys, world, wish, jump, dt);
                 cj->update(walker.velocity, dt);
                 cj->movement_pose(walker.crouched, !walker.grounded, dt);
+
+                size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
+                if (foot_contacts > 0 && walker.grounded) {
+                    uint8_t material = 0;
+                    if (auto hit = phys.ground_contact(world, {walker.feet.x, walker.feet.y, walker.feet.z + 0.45f}, 0.8f)) {
+                        material = hit->material;
+                    }
+                    bool running = (cj->clip == "run" || cj->clip == "sprint");
+                    for (size_t k = 0; k < foot_contacts; ++k) {
+                        audio.footstep(material, false, running, walker.feet, cam_pos);
+                    }
+                }
             } else {
                 walker.step(phys, world, wish, pressed, dt);
             }
@@ -478,6 +538,10 @@ int run_viewer(World& world) {
             };
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
         } else {
+            audio.set_vehicle(std::nullopt);
+            audio.set_engine_state(std::nullopt);
+            audio.set_horn(false);
+
             float move_speed = 35.0f * dt;
             if (is_key_down(VK_SHIFT)) move_speed *= 3.5f;
 

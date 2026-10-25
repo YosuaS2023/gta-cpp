@@ -462,6 +462,9 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
             Vec3 vel{f.x * speed + r.x * lateral_speed, f.y * speed + r.y * lateral_speed, 0.0f};
             float into = vel.x * norm.x + vel.y * norm.y;
             if (into < 0.0f) {
+                if (into < -2.0f) {
+                    health = std::max(0.0f, health - (-into - 2.0f) * 12.0f);
+                }
                 vel.x -= norm.x * into * 1.10f;
                 vel.y -= norm.y * into * 1.10f;
                 speed = vel.x * f.x + vel.y * f.y;

@@ -61,6 +61,7 @@ public:
     size_t def_index = 0;
     CarHandling handling;
     CarModel model;
+    float health = 1000.0f;
 
     Vec3 pos{0.0f, 0.0f, 0.0f};
     float yaw = 0.0f;

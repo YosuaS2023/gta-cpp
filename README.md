@@ -24,6 +24,9 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **World Database** | `include/sa/world.hpp`, `src/world.cpp` | `world.rs` | Aggregates all IDE definitions and IPL placements with LOD hierarchy links |
 | **OpenGL Renderer** | `include/sa/gl.hpp`, `src/gl.cpp` | `gl.rs` | Hardware texture uploading with auto-generated mipmaps, display list compiling, sky gradient, fog, and depth rendering |
 | **Dynamic Streamer** | `include/sa/stream.hpp`, `src/stream.cpp` | `stream.rs` | Camera view frustum culling, distance checks, LOD group swapping, and budget-limited model streaming |
+| **HUD & Radar Mini-map** | `include/sa/hud.hpp`, `src/hud.cpp` | `hud.rs` | 144 Radar map tiles, proportional fonts (`fonts.txd`), weapon icons, health/armor bars, money, and clock |
+| **Vehicle Audio Config** | `include/sa/vehaudio.hpp`, `src/vehaudio.cpp` | `vehaudio.rs` | 232 vehicle audio definitions, dummy/player sound banks, engine pitch, and horn sound IDs |
+| **Audio Engine & Mixer** | `include/sa/audio.hpp`, `src/audio.cpp` | `audio.rs` | `PakFiles.dat` and `BankLkup.dat` streaming, Win32 `waveOut` 44.1 kHz PCM mixer, dynamic RPM pitch, horn, skid screeches, crash SFX, and footsteps |
 | **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls
@@ -33,6 +36,7 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **W / A / S / D** | Move camera (Fly) / Walk (Walking mode) / Throttle & Steer (Vehicle Driving) |
 | **F / Enter** | Enter / Exit nearest vehicle (within 5 meters) |
 | **Space** | Up (Fly) / Jump (Walk) / Handbrake (Vehicle Driving) |
+| **H / G / Caps** | Sound Vehicle Horn (while driving) |
 | **V** | Toggle between **Free-Fly Mode** and **Walking Mode** (snaps to terrain) |
 | **C** | Down in Fly mode / Crouch in Walk mode |
 | **Shift** | Fast sprint in Walk mode / fast fly |

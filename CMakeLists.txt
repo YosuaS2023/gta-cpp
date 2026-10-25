@@ -39,6 +39,8 @@ add_library(sa_core STATIC
     src/tire_fx.cpp
     src/hudfont.cpp
     src/hud.cpp
+    src/vehaudio.cpp
+    src/audio.cpp
 )
 
 target_include_directories(sa_core PUBLIC
@@ -49,6 +51,7 @@ target_link_libraries(sa_core PUBLIC
     opengl32
     gdi32
     user32
+    winmm
 )
 
 # Main executable

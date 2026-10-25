@@ -60,6 +60,7 @@ public:
     bool act(std::string_view key);
     bool jump_active() const;
     void reset_pose();
+    size_t footstep_events_since(std::string_view previous_clip, float previous_time) const;
 
     void sit_pose(float car_yaw, float dt);
     void snap_sit(float car_yaw);

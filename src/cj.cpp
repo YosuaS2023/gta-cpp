@@ -355,6 +355,29 @@ void Cj::reset_pose() {
     blend_t = MOVE_BLEND_TIME;
 }
 
+size_t Cj::footstep_events_since(std::string_view previous_clip, float previous_time) const {
+    if (previous_clip != clip) return 0;
+    if (clip != "walk" && clip != "run" && clip != "sprint" && clip != "crouch_walk") return 0;
+    auto it = clips.find(clip);
+    if (it == clips.end()) return 0;
+    float cycle = it->second.duration();
+    if (!std::isfinite(previous_time) || !std::isfinite(t) || cycle <= 0.0f) return 0;
+    float previous = std::fmod(std::fmod(previous_time, cycle) + cycle, cycle);
+    float current = std::fmod(std::fmod(t, cycle) + cycle, cycle);
+    bool wrapped = current < previous;
+    float ev1 = cycle / 15.0f;
+    float ev2 = cycle * 8.0f / 15.0f;
+    size_t count = 0;
+    for (float ev : {ev1, ev2}) {
+        if (wrapped) {
+            if (ev > previous || current >= ev) count++;
+        } else {
+            if (ev > previous && ev <= current) count++;
+        }
+    }
+    return count;
+}
+
 void Cj::sit_pose(float car_yaw, float dt) {
     heading = car_yaw;
     action = std::nullopt;

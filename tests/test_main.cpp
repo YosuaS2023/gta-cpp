@@ -17,6 +17,8 @@
 #include "sa/timecyc.hpp"
 #include "sa/weather.hpp"
 #include "sa/hud.hpp"
+#include "sa/audio.hpp"
+#include "sa/vehaudio.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -1080,6 +1082,134 @@ int main() {
         hud.render(1920, 1080, {0.0f, 0.0f, 0.0f}, 0.0f, 12, std::nullopt, cars);
 
         std::cout << "  ✓ Authentic GTA SA Radar tiles, HUD damage absorption, and map rendering passed\n";
+    }
+
+    {
+        std::cout << "[Test 22: Audio Engine, Bank Lookup Parsing, Sound Loop Wrapping, Fallback Synth, Mixer, and Vehicle Audio Table]\n";
+
+        std::vector<uint8_t> e = {
+            1, 0, 0, 0,
+            static_cast<uint8_t>(53076 & 0xFF), static_cast<uint8_t>((53076 >> 8) & 0xFF), 0, 0,
+            static_cast<uint8_t>(214710 & 0xFF), static_cast<uint8_t>((214710 >> 8) & 0xFF), static_cast<uint8_t>((214710 >> 16) & 0xFF), 0
+        };
+        auto parsed = sa::parse_lookup(e);
+        assert(parsed.size() == 1);
+        assert(parsed[0].pak == 1 && parsed[0].offset == 53076 && parsed[0].len == 214710);
+
+        std::vector<uint8_t> h(4804, 0);
+        h[0] = 3;
+        uint32_t offs[3] = {0, 126000, 169062};
+        uint16_t rate = 18000;
+        for (size_t i = 0; i < 3; ++i) {
+            size_t o = 4 + i * 12;
+            std::memcpy(&h[o], &offs[i], 4);
+            std::memcpy(&h[o + 8], &rate, 2);
+        }
+        uint32_t loop0 = 0, loop1 = 100, loop2 = 0xFFFFFFFFu;
+        std::memcpy(&h[8], &loop0, 4);
+        std::memcpy(&h[20], &loop1, 4);
+        std::memcpy(&h[32], &loop2, 4);
+
+        auto r1 = sa::sound_range(h, 1, 214710);
+        assert(r1.has_value());
+        assert(std::get<0>(*r1) == 126000 && std::get<1>(*r1) == 18000 && std::get<2>(*r1) == 169062);
+
+        auto r2 = sa::sound_range(h, 2, 214710);
+        assert(r2.has_value());
+        assert(std::get<0>(*r2) == 169062 && std::get<1>(*r2) == 18000 && std::get<2>(*r2) == 214710);
+
+        assert(sa::sound_loop_start(h, 0) == std::optional<size_t>(0));
+        assert(sa::sound_loop_start(h, 1) == std::optional<size_t>(100));
+        assert(sa::sound_loop_start(h, 2) == std::nullopt);
+        assert(!sa::sound_range(h, 3, 214710).has_value());
+
+        auto snd = std::make_shared<sa::SoundData>();
+        snd->samples = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f};
+        snd->rate = sa::AUDIO_RATE;
+        snd->loop_start = 3;
+
+        sa::SoundLoop loop(snd);
+        std::vector<float> wrapped_samples;
+        for (int i = 0; i < 11; ++i) {
+            wrapped_samples.push_back(loop.next(1.0f));
+        }
+        std::vector<float> expected = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 3.0f, 4.0f, 5.0f};
+        assert(wrapped_samples.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+            assert(std::abs(wrapped_samples[i] - expected[i]) < 1e-4f);
+        }
+
+        sa::CarAudioState airborne{411, {0.0f, 0.0f, 8.0f}, false, -7.0f};
+        assert(sa::car_landing_speed(airborne, 411, {0.5f, 0.0f, 7.0f}, true, 0.0f) == std::optional<float>(7.0f));
+        assert(sa::car_landing_speed(airborne, 411, {0.5f, 0.0f, 7.0f}, false, 1.2f) == std::optional<float>(7.0f));
+
+        sa::CarAudioState grounded_state = airborne;
+        grounded_state.contact = true;
+        assert(sa::car_landing_speed(grounded_state, 411, {0.5f, 0.0f, 7.0f}, true, 0.0f) == std::nullopt);
+
+        sa::CarAudioState slow_fall = airborne;
+        slow_fall.vertical_speed = -1.0f;
+        assert(sa::car_landing_speed(slow_fall, 411, {0.5f, 0.0f, 7.0f}, true, 0.0f) == std::nullopt);
+
+        assert(sa::car_landing_speed(airborne, 412, {0.5f, 0.0f, 7.0f}, true, 0.0f) == std::nullopt);
+        assert(sa::car_landing_speed(airborne, 411, {20.0f, 0.0f, 7.0f}, true, 0.0f) == std::nullopt);
+
+        auto p_shot = sa::synth(sa::Sfx::Pistol);
+        assert(!p_shot.empty());
+        assert(std::any_of(p_shot.begin(), p_shot.end(), [](float v) { return std::abs(v) > 0.1f; }));
+        assert(std::all_of(p_shot.begin(), p_shot.end(), [](float v) { return std::abs(v) <= 1.0f; }));
+
+        auto p_expl = sa::synth(sa::Sfx::Explosion);
+        assert(p_expl.size() > p_shot.size());
+        auto p_money = sa::synth(sa::Sfx::Money);
+        assert(!p_money.empty());
+
+        sa::AudioMixer mixer;
+        mixer.voices.push_back({snd, 0.0f, 1.0f, 0.8f});
+        std::vector<float> mix_out(256, 0.0f);
+        mixer.mix(mix_out);
+        assert(std::any_of(mix_out.begin(), mix_out.end(), [](float v) { return std::abs(v) > 0.01f; }));
+
+        const auto* def400 = sa::get_vehicle_audio(400);
+        assert(def400 != nullptr);
+        assert(def400->kind == 0 && def400->dummy_bank == 98 && def400->player_bank == 99 && def400->horn == 7);
+        (void)def400;
+
+        const auto* def411 = sa::get_vehicle_audio(411);
+        assert(def411 != nullptr);
+        assert(def411->kind == 0 && def411->dummy_bank == 83 && def411->player_bank == 84 && def411->horn == 4);
+        (void)def411;
+
+        const auto* def415 = sa::get_vehicle_audio(415);
+        assert(def415 != nullptr);
+        assert(def415->kind == 0 && def415->dummy_bank == 136 && def415->player_bank == 137 && def415->horn == 7);
+        (void)def415;
+
+        const auto* def522 = sa::get_vehicle_audio(522);
+        assert(def522 != nullptr);
+        assert(def522->kind == 1 && def522->dummy_bank == 114 && def522->player_bank == 115 && def522->horn == 7);
+        (void)def522;
+
+        assert(sa::get_vehicle_audio(399) == nullptr);
+        assert(sa::get_vehicle_audio(632) == nullptr);
+
+        sa::AudioEngine engine("nonexistent_path_test", false);
+        engine.play(sa::Sfx::Pistol, 1.0f);
+        std::vector<float> engine_out(4096, 0.0f);
+        engine.mixer_ref().mix(engine_out);
+        assert(std::any_of(engine_out.begin(), engine_out.end(), [](float v) { return std::abs(v) > 0.05f; }));
+        assert(std::all_of(engine_out.begin(), engine_out.end(), [](float v) { return std::abs(v) <= 1.0f; }));
+
+        engine.set_vehicle(411);
+        engine.set_engine_state(std::make_pair(0.75f, 1.0f));
+        engine.set_horn(true);
+        engine.mixer_ref().mix(engine_out);
+
+        engine.tire_skid({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.5f);
+        engine.crash({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.8f);
+        engine.footstep(1, false, true, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+
+        std::cout << "  ✓ Audio Engine, Bank Lookup Parsing, Sound Loop Wrapping, Fallback Synth, Mixer, and Vehicle Audio Table passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
