@@ -519,6 +519,30 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     }
 }
 
+std::optional<float> Car::ray_body(const Vec3& origin, const Vec3& direction, float max_distance) const {
+    Mat4 m = matrix();
+    Vec3 relative{origin.x - m.m[12], origin.y - m.m[13], origin.z - m.m[14]};
+    float enter = 0.0f;
+    float exit = max_distance;
+    for (int k = 0; k < 3; ++k) {
+        float o = (relative.x * m.m[k * 4 + 0] + relative.y * m.m[k * 4 + 1] + relative.z * m.m[k * 4 + 2]) -
+                  (k == 0 ? model.center.x : (k == 1 ? model.center.y : model.center.z));
+        float d = (direction.x * m.m[k * 4 + 0] + direction.y * m.m[k * 4 + 1] + direction.z * m.m[k * 4 + 2]);
+        float half = std::max(0.1f, (k == 0 ? model.half.x : (k == 1 ? model.half.y : model.half.z)));
+        if (std::abs(d) < 1e-6f) {
+            if (std::abs(o) > half) return std::nullopt;
+        } else {
+            float a = (-half - o) / d;
+            float b = (half - o) / d;
+            enter = std::max(enter, std::min(a, b));
+            exit = std::min(exit, std::max(a, b));
+        }
+        if (enter > exit) return std::nullopt;
+    }
+    if (enter < 0.0f || enter > max_distance) return std::nullopt;
+    return enter;
+}
+
 void Car::render() const {
     glPushMatrix();
     Mat4 m = matrix();

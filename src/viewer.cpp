@@ -11,6 +11,7 @@
 #include "sa/audio.hpp"
 #include "sa/vehaudio.hpp"
 #include "sa/surface.hpp"
+#include "sa/combat.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -23,12 +24,16 @@ static bool s_quit = false;
 static bool s_captured = true;
 static int s_client_w = 1280;
 static int s_client_h = 720;
+static int s_wheel_delta = 0;
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_SIZE:
         s_client_w = LOWORD(lParam);
         s_client_h = HIWORD(lParam);
+        return 0;
+    case WM_MOUSEWHEEL:
+        s_wheel_delta += GET_WHEEL_DELTA_WPARAM(wParam);
         return 0;
     case WM_CLOSE:
     case WM_DESTROY:
@@ -173,6 +178,14 @@ int run_viewer(World& world) {
     std::cout << "[+] Audio engine ready (" << (audio.is_original() ? "authentic GTA SA SFX banks" : "procedural synth fallback") << ")\n";
     float last_car_hp = 1000.0f;
 
+    std::cout << "[COMBAT] Loading weapons, models, and gunflash textures...\n";
+    Combat combat = Combat::load(world, gpu);
+    combat.give(346, 100);
+    combat.give(349, 50);
+    combat.give(355, 150);
+    combat.give(356, 150);
+    std::cout << "[+] Combat ready: " << combat.weapons.size() << " weapons loaded\n";
+
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
 
@@ -180,6 +193,8 @@ int run_viewer(World& world) {
     float cam_yaw = 0.0f;
     float cam_pitch = -0.15f;
     float fov_y = 65.0f * (3.14159265f / 180.0f);
+    float aim_k = 0.0f;
+    float cam_dist = 3.5f;
 
     bool walking_mode = true;
     Walker walker(spawn_pos);
@@ -204,6 +219,10 @@ int run_viewer(World& world) {
     std::cout << "    Space: Jump (walk) / Handbrake (drive) / Up (fly)\n";
     std::cout << "    V: Toggle Walk / Free-Fly mode\n";
     std::cout << "    C: Crouch (in Walk mode)\n";
+    std::cout << "    Right Mouse: Aim weapon (over-the-shoulder)\n";
+    std::cout << "    Left Mouse: Shoot / Attack\n";
+    std::cout << "    Q / E / Wheel: Cycle weapons\n";
+    std::cout << "    R: Reload weapon\n";
     std::cout << "    Mouse: Look around\n";
     std::cout << "    Tab: Toggle cursor lock\n";
     std::cout << "    1 - 6: Teleport to iconic landmarks\n";
@@ -395,6 +414,16 @@ int run_viewer(World& world) {
                 }
             }
         }
+        if (s_wheel_delta != 0) {
+            combat.cycle(s_wheel_delta > 0 ? 1 : -1);
+            s_wheel_delta = 0;
+        }
+        if (walking_mode && !driving_car.has_value()) {
+            if (keys.pressed('Q')) combat.cycle(-1);
+            if (keys.pressed('E')) combat.cycle(1);
+            if (keys.pressed('R')) combat.reload_weapon();
+        }
+
         if (keys.pressed(VK_F7)) {
             hud.paused = !hud.paused;
         }
@@ -481,6 +510,11 @@ int run_viewer(World& world) {
             audio.set_engine_state(std::nullopt);
             audio.set_horn(false);
 
+            bool aiming = (walking_mode && !driving_car.has_value() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0);
+            aim_k += ((aiming ? 1.0f : 0.0f) - aim_k) * std::min(1.0f, 10.0f * dt);
+            float target_fov = aiming ? (65.0f * (3.14159265f / 180.0f) * 0.78f) : (65.0f * (3.14159265f / 180.0f));
+            fov_y += (target_fov - fov_y) * std::min(1.0f, 12.0f * dt);
+
             float cy = std::cos(cam_yaw);
             float sy = std::sin(cam_yaw);
             float f = 0.0f, r = 0.0f;
@@ -490,7 +524,7 @@ int run_viewer(World& world) {
             if (is_key_down('A')) r -= 1.0f;
 
             float l = std::max(1.0f, std::sqrt(f * f + r * r));
-            float speed = is_key_down(VK_SHIFT) ? 9.0f : 4.5f;
+            float speed = aiming ? (2.2f * combat.weapon().move_speed) : (is_key_down(VK_SHIFT) ? 9.0f : 4.5f);
 
             Vec2 wish{
                 (cy * f + sy * r) / l * speed,
@@ -510,7 +544,15 @@ int run_viewer(World& world) {
                 bool jump = cj->take_jump_launch(walker.grounded, dt);
                 walker.step(phys, world, wish, jump, dt);
                 cj->update(walker.velocity, dt);
-                cj->movement_pose(walker.crouched, !walker.grounded, dt);
+
+                bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0;
+                if (aiming || firing) {
+                    cj->aim_pitch = cam_pitch;
+                    cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
+                    cj->heading = cam_yaw;
+                } else {
+                    cj->movement_pose(walker.crouched, !walker.grounded, dt);
+                }
 
                 size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
                 if (foot_contacts > 0 && walker.grounded) {
@@ -527,14 +569,22 @@ int run_viewer(World& world) {
                 walker.step(phys, world, wish, pressed, dt);
             }
 
-            Vec3 pivot{walker.feet.x, walker.feet.y, walker.feet.z + (walker.crouched ? 1.0f : 1.6f)};
-            float wanted_dist = 3.5f;
+            float side = 0.55f * aim_k;
+            float up_offset = 0.2f * aim_k;
+            float reach = 3.5f - 1.8f * aim_k;
+            Vec3 pivot{
+                walker.feet.x + right.x * side,
+                walker.feet.y + right.y * side,
+                walker.feet.z + (walker.crouched ? 0.9f : 1.45f) + up_offset
+            };
             Vec3 cam_dir{-fwd.x, -fwd.y, -fwd.z};
-            float actual_dist = phys.camera_distance(world, pivot, cam_dir, wanted_dist);
+            float d = phys.camera_distance(world, pivot, cam_dir, reach);
+            cam_dist += (d - cam_dist) * std::min(1.0f, 10.0f * dt);
+            if (d < cam_dist) cam_dist = d;
             cam_pos = {
-                pivot.x + cam_dir.x * actual_dist,
-                pivot.y + cam_dir.y * actual_dist,
-                pivot.z + cam_dir.z * actual_dist
+                pivot.x + cam_dir.x * cam_dist,
+                pivot.y + cam_dir.y * cam_dist,
+                pivot.z + cam_dir.z * cam_dist
             };
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
         } else {
@@ -580,6 +630,63 @@ int run_viewer(World& world) {
             }
         }
         veh_mgr.tire_fx.update(dt);
+
+        std::optional<Mat4> hand_matrix;
+        if (!driving_car.has_value() && walking_mode && cj) {
+            hand_matrix = cj->weapon_matrix(walker.feet);
+        }
+
+        bool fire_held = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        bool fire_pressed = keys.pressed(VK_LBUTTON);
+        if (walking_mode && !driving_car.has_value() && s_captured && (fire_held || fire_pressed)) {
+            if (combat.weapon().clip > 0) {
+                Vec3 muzzle = hand_matrix ? combat.muzzle_from_matrix(*hand_matrix)
+                                          : Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.3f};
+                float skip = 1.0f;
+                Vec3 ray_o = {cam_pos.x + fwd.x * skip, cam_pos.y + fwd.y * skip, cam_pos.z + fwd.z * skip};
+                float hit_t = phys.raycast(world, ray_o, fwd, 200.0f).value_or(200.0f);
+                for (const auto& c : veh_mgr.cars) {
+                    if (auto u = c.ray_body(ray_o, fwd, hit_t)) {
+                        hit_t = std::min(hit_t, *u);
+                    }
+                }
+                Vec3 target = {ray_o.x + fwd.x * hit_t, ray_o.y + fwd.y * hit_t, ray_o.z + fwd.z * hit_t};
+                Vec3 dir = target - muzzle;
+                float d_len = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+                if (d_len > 1e-3f) {
+                    dir.x /= d_len; dir.y /= d_len; dir.z /= d_len;
+                } else {
+                    dir = fwd;
+                }
+
+                uint32_t before_shots = combat.shots;
+                float rel_before = combat.reload_remaining();
+                std::string cur_weap_name = combat.weapon().name;
+                uint32_t ammo_before = combat.ammo[combat.owned[combat.current]];
+
+                if (auto fire_msg = combat.fire(phys, world, veh_mgr.cars, muzzle, dir, fire_held, fire_pressed)) {
+                    hud.message(fire_msg->c_str());
+                }
+
+                if (rel_before <= 0.0f && combat.reload_remaining() > 0.0f) {
+                    audio.play_at(Sfx::Pistol, walker.feet, cam_pos, 30.0f, 0.5f);
+                } else if (combat.shots == before_shots && ammo_before == 0 && fire_pressed) {
+                    audio.play_at(Sfx::Pistol, walker.feet, cam_pos, 15.0f, 0.2f);
+                }
+
+                if (combat.shots != before_shots) {
+                    audio.play(gun_sfx(cur_weap_name), 0.9f);
+                    if (cj) cj->heading = cam_yaw;
+                }
+            }
+        }
+
+        combat.update(veh_mgr.cars, dt);
+        combat.process_explosions(phys, world, veh_mgr.cars);
+        for (const auto& exp : combat.take_explosions()) {
+            audio.play_at(Sfx::Explosion, exp.pos, cam_pos, 450.0f);
+            hud.damage(exp.damage_at(phys, world, walking_mode ? walker.feet : cam_pos), true);
+        }
 
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));
         float tan_y = std::tan(fov_y * 0.5f);
@@ -637,6 +744,13 @@ int run_viewer(World& world) {
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
             cj->render(walker.feet);
+            combat.draw(hand_matrix, right, up);
+        } else {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            combat.draw(std::nullopt, right, up);
         }
 
         if (driving_car.has_value() && *driving_car < veh_mgr.cars.size() && cj) {
@@ -676,6 +790,10 @@ int run_viewer(World& world) {
         char fps_buf[24];
         std::snprintf(fps_buf, sizeof(fps_buf), "FPS: %d", static_cast<int>(std::round(current_fps)));
         hud.fps_text = fps_buf;
+        bool aiming_hud = (walking_mode && !driving_car.has_value() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0);
+        hud.aiming = aiming_hud;
+        hud.weapon_icon = combat.current_icon();
+        hud.ammo = combat.ammo_label();
         hud.update(dt);
 
         if (!hud.paused) {
@@ -719,9 +837,9 @@ int run_viewer(World& world) {
                 swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs] [%hs%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive", lt_str, car.brake_lights_active ? " BRAKE" : "");
             } else if (walking_mode) {
                 if (cj) {
-                    swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());
+                    swprintf_s(mode_str, L"WALK: %hs [%hs %hs]", cj->clip.c_str(), combat.weapon().name.c_str(), combat.ammo_text().c_str());
                 } else {
-                    wcscpy_s(mode_str, L"WALK");
+                    swprintf_s(mode_str, L"WALK [%hs %hs]", combat.weapon().name.c_str(), combat.ammo_text().c_str());
                 }
             } else {
                 wcscpy_s(mode_str, L"FLY");

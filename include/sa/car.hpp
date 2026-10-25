@@ -96,6 +96,7 @@ public:
     Vec3 right() const;
     Vec3 up() const;
     Mat4 matrix() const;
+    std::optional<float> ray_body(const Vec3& origin, const Vec3& direction, float max_distance) const;
 
     void toggle_headlights();
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);

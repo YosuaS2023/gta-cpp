@@ -41,6 +41,9 @@ enum class Sfx : uint8_t {
     TireScreech
 };
 
+Sfx gun_sfx(std::string_view name);
+Sfx melee_sfx(std::string_view name);
+
 struct BankLookupEntry {
     size_t pak{0};
     uint64_t offset{0};

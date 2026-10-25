@@ -215,6 +215,18 @@ void Hud::render(
         glEnd();
     }
 
+    if (aiming && !paused && !map) {
+        const std::array<float, 4> rects[] = {
+            {wf * 0.5f - 9.0f * s, hf * 0.5f - 1.0f * s, wf * 0.5f - 3.0f * s, hf * 0.5f + 1.0f * s},
+            {wf * 0.5f + 3.0f * s, hf * 0.5f - 1.0f * s, wf * 0.5f + 9.0f * s, hf * 0.5f + 1.0f * s},
+            {wf * 0.5f - 1.0f * s, hf * 0.5f - 9.0f * s, wf * 0.5f + 1.0f * s, hf * 0.5f - 3.0f * s},
+            {wf * 0.5f - 1.0f * s, hf * 0.5f + 3.0f * s, wf * 0.5f + 1.0f * s, hf * 0.5f + 9.0f * s}
+        };
+        for (const auto& r : rects) {
+            hud_quad(r, {0.0f, 0.0f, 0.0f, 0.0f}, 0, white);
+        }
+    }
+
     const std::tuple<float, float, std::array<uint8_t, 4>> bars[] = {
         {65.0f, armour, {235, 235, 235, 255}},
         {87.0f, health, {190, 45, 45, 255}}

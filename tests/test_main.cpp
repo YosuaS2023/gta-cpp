@@ -19,6 +19,7 @@
 #include "sa/hud.hpp"
 #include "sa/audio.hpp"
 #include "sa/vehaudio.hpp"
+#include "sa/combat.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -1210,6 +1211,127 @@ int main() {
         engine.footstep(1, false, true, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
 
         std::cout << "  ✓ Audio Engine, Bank Lookup Parsing, Sound Loop Wrapping, Fallback Synth, Mixer, and Vehicle Audio Table passed\n";
+    }
+
+    {
+        std::cout << "[Test 23] Weapon System, Hitscan Shooting, Bullet Tracers & Explosions...\n";
+
+        const char* sample_dat =
+            "# Weapon definitions\n"
+            "% PISTOL 0.4 1.4\n"
+            "% SHOTGUN 0.5 1.8\n"
+            "% SPAS12 0.5 1.6\n"
+            "$\tPISTOL\tINSTANT_HIT\t30.0\t0.45\t346\t17\t0\t25\t0.1\t0.2\t0.3\t1\t1.0\t1\n"
+            "$\tSHOTGUN\tINSTANT_HIT\t40.0\t0.9\t349\t1\t0\t10\t0.0\t0.1\t0.2\t15\t0.8\t2\n"
+            "$\tSPAS12\tINSTANT_HIT\t40.0\t0.7\t351\t7\t0\t15\t0.0\t0.1\t0.2\t4\t0.8\t2\n";
+
+        auto weapons = sa::parse_weapons(sample_dat);
+        assert(weapons.size() >= 3);
+        assert(weapons[0].name == "UNARMED");
+        assert(weapons[0].slot == 0 && weapons[0].clip == 0);
+
+        auto p_it = std::find_if(weapons.begin(), weapons.end(), [](const sa::Weapon& w) { return w.name == "PISTOL"; });
+        assert(p_it != weapons.end());
+        assert(p_it->model_id == 346 && p_it->clip == 17 && p_it->damage == 25.0f && p_it->pellets == 1);
+        assert(std::abs(p_it->reload_time - 1.4f) < 1e-4f);
+
+        auto sg_it = std::find_if(weapons.begin(), weapons.end(), [](const sa::Weapon& w) { return w.name == "SHOTGUN"; });
+        assert(sg_it != weapons.end());
+        assert(sg_it->pellets == 15 && sg_it->damage == 10.0f);
+        assert(std::abs(sg_it->reload_time - 1.8f) < 1e-4f);
+
+        auto spas_it = std::find_if(weapons.begin(), weapons.end(), [](const sa::Weapon& w) { return w.name == "SPAS12"; });
+        assert(spas_it != weapons.end());
+        assert(spas_it->pellets == 4);
+
+        const char* sample_ide =
+            "weap\n"
+            "346, colt45, colt45, 1, 20, 0\n"
+            "349, chromegun, chromegun, 1, 20, 0\n"
+            "355, ak47, ak47, 1, 20, 0\n"
+            "end\n";
+
+        auto models = sa::parse_weapon_models(sample_ide);
+        assert(models.size() == 3);
+        assert(models[346].first == "colt45");
+        assert(models[349].first == "chromegun");
+        assert(models[355].first == "ak47");
+
+        auto hit = sa::ray_sphere({0.0f, -5.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f);
+        assert(hit.has_value());
+        assert(std::abs(*hit - 4.0f) < 1e-4f);
+        auto miss = sa::ray_sphere({0.0f, -5.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f);
+        assert(!miss.has_value());
+        (void)hit; (void)miss;
+
+        float b1 = sa::blast_strength({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return false; });
+        assert(std::abs(b1 - 1.0f) < 1e-4f);
+        float b2 = sa::blast_strength({0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return false; });
+        assert(std::abs(b2 - 0.5f) < 1e-4f);
+        float b_blocked = sa::blast_strength({0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return true; });
+        assert(b_blocked == 0.0f);
+        (void)b1; (void)b2; (void)b_blocked;
+
+        sa::Combat combat;
+        combat.weapons = weapons;
+        combat.models.assign(weapons.size(), 0);
+        combat.icons.assign(weapons.size(), 0);
+        combat.ammo.assign(weapons.size(), 0);
+        combat.magazine.assign(weapons.size(), 0);
+        combat.owned = {0};
+
+        assert(combat.weapon().name == "UNARMED");
+        assert(combat.ammo_label().empty());
+
+        auto give_msg = combat.give(346, 50);
+        assert(give_msg.has_value());
+        assert(combat.owned.size() == 2);
+        (void)give_msg;
+        combat.cycle(1);
+        assert(combat.weapon().model_id == 346);
+        assert(combat.magazine[combat.owned[combat.current]] == 17);
+        assert(combat.ammo[combat.owned[combat.current]] == 33);
+        assert(combat.ammo_label() == "33-17");
+
+        combat.magazine[combat.owned[combat.current]] = 5;
+        combat.reload_weapon();
+        assert(combat.reload_remaining() > 0.0f);
+        std::vector<sa::Car> dummy_cars;
+        combat.update(dummy_cars, combat.reload_remaining() + 0.01f);
+        assert(combat.reload_remaining() <= 0.0f);
+        assert(combat.magazine[combat.owned[combat.current]] == 17);
+
+        sa::Car dummy_car;
+        dummy_car.pos = {10.0f, 0.0f, 0.0f};
+        dummy_car.health = 1000.0f;
+        dummy_car.model.half = {1.0f, 2.0f, 0.8f};
+        dummy_cars.push_back(dummy_car);
+
+        sa::Phys phys;
+        sa::World world;
+        uint32_t shots_before = combat.shots;
+        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, true, true);
+        assert(combat.shots == shots_before + 1);
+        assert(dummy_cars[0].health < 1000.0f);
+        assert(!combat.effects.empty());
+        (void)shots_before;
+
+        auto car_hit = dummy_cars[0].ray_body({0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 100.0f);
+        assert(car_hit.has_value());
+        assert(*car_hit >= 8.0f && *car_hit <= 10.0f);
+
+        auto car_miss = dummy_cars[0].ray_body({0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 100.0f);
+        assert(!car_miss.has_value());
+        (void)car_hit; (void)car_miss;
+
+        dummy_cars[0].health = 1.0f;
+        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, true, true);
+        assert(dummy_cars[0].health <= 0.0f);
+        combat.process_explosions(phys, world, dummy_cars);
+        auto exps = combat.take_explosions();
+        assert(!exps.empty());
+
+        std::cout << "  ✓ Weapon Parsing, Models Mapping, Inventory Cycling, Reload, Raycast Hitscan, Vehicle Damage & Explosions passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

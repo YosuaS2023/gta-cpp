@@ -27,6 +27,7 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **HUD & Radar Mini-map** | `include/sa/hud.hpp`, `src/hud.cpp` | `hud.rs` | 144 Radar map tiles, proportional fonts (`fonts.txd`), weapon icons, health/armor bars, money, and clock |
 | **Vehicle Audio Config** | `include/sa/vehaudio.hpp`, `src/vehaudio.cpp` | `vehaudio.rs` | 232 vehicle audio definitions, dummy/player sound banks, engine pitch, and horn sound IDs |
 | **Audio Engine & Mixer** | `include/sa/audio.hpp`, `src/audio.cpp` | `audio.rs` | `PakFiles.dat` and `BankLkup.dat` streaming, Win32 `waveOut` 44.1 kHz PCM mixer, dynamic RPM pitch, horn, skid screeches, crash SFX, and footsteps |
+| **Weapons & Combat** | `include/sa/combat.hpp`, `src/combat.cpp` | `combat.rs` | `weapon.dat` and `default.ide` weap parser, inventory slots, magazine/ammo reload, hitscan shooting, muzzle flashes, tracers, vehicle damage, and explosions |
 | **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls
@@ -34,6 +35,10 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | Key | Action |
 | :--- | :--- |
 | **W / A / S / D** | Move camera (Fly) / Walk (Walking mode) / Throttle & Steer (Vehicle Driving) |
+| **Right Mouse** | Aim weapon (over-the-shoulder camera, reticle crosshair, FOV pull-in) |
+| **Left Mouse** | Shoot / Attack with equipped weapon |
+| **Q / E / Wheel** | Cycle through weapon inventory slots (Pistol, Shotgun, AK-47, M4, etc.) |
+| **R** | Reload active weapon magazine |
 | **F / Enter** | Enter / Exit nearest vehicle (within 5 meters) |
 | **Space** | Up (Fly) / Jump (Walk) / Handbrake (Vehicle Driving) |
 | **H / G / Caps** | Sound Vehicle Horn (while driving) |

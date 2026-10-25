@@ -41,6 +41,7 @@ add_library(sa_core STATIC
     src/hud.cpp
     src/vehaudio.cpp
     src/audio.cpp
+    src/combat.cpp
 )
 
 target_include_directories(sa_core PUBLIC

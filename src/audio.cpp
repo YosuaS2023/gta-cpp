@@ -365,6 +365,23 @@ std::optional<float> car_landing_speed(
     return std::nullopt;
 }
 
+Sfx gun_sfx(std::string_view name) {
+    if (name == "PISTOL_SILENCED") return Sfx::Silenced;
+    if (name == "DESERT_EAGLE") return Sfx::Deagle;
+    if (name.find("SHOTGUN") != std::string_view::npos || name == "SAWNOFF" || name == "SPAS12") return Sfx::Shotgun;
+    if (name == "MICRO_UZI" || name == "MP5" || name == "TEC9") return Sfx::Mp5;
+    if (name == "AK47" || name == "M4") return Sfx::Ak;
+    if (name == "SNIPERRIFLE" || name == "COUNTRYRIFLE") return Sfx::Sniper;
+    if (name == "MINIGUN") return Sfx::Minigun;
+    return Sfx::Pistol;
+}
+
+Sfx melee_sfx(std::string_view name) {
+    if (name == "BASEBALLBAT" || name == "GOLFCLUB" || name == "NIGHTSTICK" || name == "SHOVEL" || name == "POOLCUE") return Sfx::BatHit;
+    if (name == "KNIFE" || name == "KATANA" || name == "CHAINSAW") return Sfx::Stab;
+    return Sfx::Punch;
+}
+
 static std::pair<size_t, std::vector<size_t>> sfx_source(Sfx s) {
     switch (s) {
         case Sfx::Pistol: return {143, {0}};

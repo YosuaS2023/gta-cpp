@@ -7,19 +7,6 @@ namespace sa {
 
 namespace {
 
-static Mat4 mat_mul(const Mat4& a, const Mat4& b) {
-    Mat4 out;
-    for (int col = 0; col < 4; ++col) {
-        for (int row = 0; row < 4; ++row) {
-            float sum = 0.0f;
-            for (int k = 0; k < 4; ++k) {
-                sum += a.m[k * 4 + row] * b.m[col * 4 + k];
-            }
-            out.m[col * 4 + row] = sum;
-        }
-    }
-    return out;
-}
 
 static Vec3 point_transform(const Mat4& m, Vec3 p) {
     return Vec3{

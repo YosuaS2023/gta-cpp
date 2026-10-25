@@ -50,6 +50,9 @@ public:
     bool jump_launched = false;
 
     DriveBlend driving;
+    std::optional<std::string> aim_overlay;
+    float aim_time = 0.2f;
+    float aim_pitch = 0.0f;
 
     static std::optional<Cj> load(const std::filesystem::path& root, GlGpu& gpu);
 
@@ -61,6 +64,10 @@ public:
     bool jump_active() const;
     void reset_pose();
     size_t footstep_events_since(std::string_view previous_clip, float previous_time) const;
+
+    void aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt);
+    void aim_pose(float f, float r, float dt);
+    std::optional<Mat4> weapon_matrix(Vec3 feet) const;
 
     void sit_pose(float car_yaw, float dt);
     void snap_sit(float car_yaw);

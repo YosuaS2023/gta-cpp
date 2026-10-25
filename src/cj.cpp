@@ -353,6 +353,9 @@ void Cj::reset_pose() {
     t = 0.0f;
     blend_from = std::nullopt;
     blend_t = MOVE_BLEND_TIME;
+    aim_overlay = std::nullopt;
+    aim_time = 0.2f;
+    aim_pitch = 0.0f;
 }
 
 size_t Cj::footstep_events_since(std::string_view previous_clip, float previous_time) const {
@@ -376,6 +379,88 @@ size_t Cj::footstep_events_since(std::string_view previous_clip, float previous_
         }
     }
     return count;
+}
+
+void Cj::aim_pose(float f, float r, float dt) {
+    std::string key;
+    if (std::abs(f) < 0.1f && std::abs(r) < 0.1f) {
+        key = "aim";
+    } else if (std::abs(f) >= std::abs(r)) {
+        key = (f > 0.0f) ? "gun_fwd" : "gun_bwd";
+    } else {
+        key = (r > 0.0f) ? "gun_r" : "gun_l";
+    }
+    auto it = clips.find(key);
+    if (it == clips.end()) {
+        key = "aim";
+        it = clips.find(key);
+        if (it == clips.end()) return;
+    }
+    float d = it->second.duration();
+    action = std::nullopt;
+    blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
+    if (motion_key != key) {
+        motion_key = key;
+        motion_t = 0.0f;
+        transition(key, 0.0f);
+    }
+    if (d > 0.0f) {
+        motion_t = std::fmod(motion_t + dt, d);
+    }
+    t = motion_t;
+}
+
+void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt) {
+    const char* key = "aim";
+    switch (model) {
+        case 346: case 352: case 372: key = "aim_handgun"; break;
+        case 347: key = "aim_silenced"; break;
+        case 348: key = "aim_deagle"; break;
+        case 349: key = "aim_shotgun"; break;
+        case 350: key = "aim_handgun"; break;
+        case 351: key = "aim_buddy"; break;
+        case 353: key = "aim_uzi"; break;
+        case 355: case 356: key = "aim_rifle"; break;
+        case 357: case 358: key = "aim_rifle"; break;
+        default: key = "aim"; break;
+    }
+    if (crouched) {
+        action = std::nullopt;
+        movement_pose(true, false, dt);
+        blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
+        if (std::string_view(key) == "aim_handgun") key = "duck_handgun";
+        else if (std::string_view(key) == "aim_silenced") key = "duck_silenced";
+        else if (std::string_view(key) == "aim_deagle") key = "duck_deagle";
+        else if (std::string_view(key) == "aim_shotgun") key = "duck_shotgun";
+        else if (std::string_view(key) == "aim_buddy") key = "duck_buddy";
+        else if (std::string_view(key) == "aim_uzi") key = "duck_uzi";
+        else if (std::string_view(key) == "aim_rifle") key = "duck_rifle";
+    } else {
+        aim_pose(f, r, dt);
+    }
+    if (clips.find(key) != clips.end() && std::string_view(key) != "aim") {
+        aim_overlay = key;
+    } else {
+        aim_overlay = std::nullopt;
+    }
+    aim_time = 0.2f;
+}
+
+std::optional<Mat4> Cj::weapon_matrix(Vec3 feet) const {
+    if (parts.empty()) return std::nullopt;
+    const Animation* anim_ptr = nullptr;
+    float anim_time = t;
+    auto it = clips.find(clip);
+    if (it != clips.end()) {
+        anim_ptr = &it->second;
+    }
+    std::optional<std::pair<const Animation*, float>> anim_opt;
+    if (anim_ptr) anim_opt = std::make_pair(anim_ptr, anim_time);
+
+    auto hand = parts[0].ped.bone_matrix(24, anim_opt);
+    if (!hand) return std::nullopt;
+    Mat4 body = matrix(feet);
+    return mat_mul(body, *hand);
 }
 
 void Cj::sit_pose(float car_yaw, float dt) {
