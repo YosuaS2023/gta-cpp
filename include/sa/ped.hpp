@@ -37,6 +37,12 @@ struct Skin {
     std::vector<Mat4> bind_local;
 };
 
+struct AimRotation {
+    uint32_t bone{3};
+    float yaw{0.0f};
+    float pitch{0.0f};
+};
+
 class Ped {
 public:
     std::vector<Geometry> geometries;
@@ -52,9 +58,15 @@ public:
     std::vector<Vec3> pose(const Animation& anim, float t) const;
     std::vector<Vec3> pose_aim(
         std::optional<std::pair<const Animation*, float>> anim = std::nullopt,
-        std::optional<std::pair<const Animation*, float>> over = std::nullopt
+        std::optional<std::pair<const Animation*, float>> over = std::nullopt,
+        std::optional<AimRotation> aim = std::nullopt
     ) const;
-    std::optional<Mat4> bone_matrix(uint32_t id, std::optional<std::pair<const Animation*, float>> anim = std::nullopt) const;
+    std::optional<Mat4> bone_matrix(
+        uint32_t id,
+        std::optional<std::pair<const Animation*, float>> anim = std::nullopt,
+        std::optional<std::pair<const Animation*, float>> over = std::nullopt,
+        std::optional<AimRotation> aim = std::nullopt
+    ) const;
 };
 
 }

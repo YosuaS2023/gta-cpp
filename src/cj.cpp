@@ -220,6 +220,7 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
 
 void Cj::transition(std::string_view new_clip, float time) {
     if (clip == new_clip) return;
+    hand_blend_from = hand_model_matrix();
     blend_from = posed();
     blend_t = 0.0f;
     clip = std::string(new_clip);
@@ -352,6 +353,7 @@ void Cj::reset_pose() {
     clip = "idle";
     t = 0.0f;
     blend_from = std::nullopt;
+    hand_blend_from = std::nullopt;
     blend_t = MOVE_BLEND_TIME;
     aim_overlay = std::nullopt;
     aim_time = 0.2f;
@@ -446,18 +448,115 @@ void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float
     aim_time = 0.2f;
 }
 
-std::optional<Mat4> Cj::weapon_matrix(Vec3 feet) const {
+std::optional<AimRotation> Cj::handgun_adjustment() const {
+    if (!aim_overlay.has_value()) return std::nullopt;
+    const std::string& key = *aim_overlay;
+    if (!key.starts_with("aim_") && !key.starts_with("duck_")) return std::nullopt;
     if (parts.empty()) return std::nullopt;
-    const Animation* anim_ptr = nullptr;
-    float anim_time = t;
-    auto it = clips.find(clip);
-    if (it != clips.end()) {
-        anim_ptr = &it->second;
-    }
-    std::optional<std::pair<const Animation*, float>> anim_opt;
-    if (anim_ptr) anim_opt = std::make_pair(anim_ptr, anim_time);
 
-    auto hand = parts[0].ped.bone_matrix(24, anim_opt);
+    const Animation* base_anim = nullptr;
+    auto base_it = clips.find(clip);
+    if (base_it != clips.end()) base_anim = &base_it->second;
+    std::optional<std::pair<const Animation*, float>> base_opt;
+    if (base_anim) base_opt = std::make_pair(base_anim, t);
+
+    const Animation* over_anim = nullptr;
+    auto over_it = clips.find(key);
+    if (over_it != clips.end()) over_anim = &over_it->second;
+    std::optional<std::pair<const Animation*, float>> over_opt;
+    if (over_anim) over_opt = std::make_pair(over_anim, aim_time);
+
+    auto hand = parts[0].ped.bone_matrix(24, base_opt, over_opt, std::nullopt);
+    if (!hand) return std::nullopt;
+
+    float horizontal = std::sqrt(hand->m[0] * hand->m[0] + hand->m[1] * hand->m[1]);
+    float yaw = std::atan2(hand->m[0], hand->m[1]);
+    float pitch = std::clamp(aim_pitch, -1.2f, 1.2f) - std::atan2(hand->m[2], horizontal);
+    return AimRotation{3, yaw, pitch};
+}
+
+std::optional<Mat4> Cj::hand_model_matrix() const {
+    const Animation* base_anim = nullptr;
+    auto base_it = clips.find(clip);
+    if (base_it != clips.end()) base_anim = &base_it->second;
+    std::optional<std::pair<const Animation*, float>> base_opt;
+    if (base_anim) base_opt = std::make_pair(base_anim, t);
+
+    std::optional<std::pair<const Animation*, float>> over_opt;
+    if (aim_overlay.has_value()) {
+        auto over_it = clips.find(*aim_overlay);
+        if (over_it != clips.end()) over_opt = std::make_pair(&over_it->second, aim_time);
+    }
+
+    auto aim_adj = handgun_adjustment();
+
+    std::optional<Mat4> hand_opt;
+    for (const auto& p : parts) {
+        hand_opt = p.ped.bone_matrix(24, base_opt, over_opt, aim_adj);
+        if (hand_opt) break;
+    }
+    if (!hand_opt) return std::nullopt;
+    Mat4 hand = *hand_opt;
+
+    auto raw = raw_posed();
+    std::vector<Vec3> flat;
+    for (const auto& part_verts : raw) {
+        flat.insert(flat.end(), part_verts.begin(), part_verts.end());
+    }
+
+    if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit" && !clip.ends_with("_pedal")) {
+        if (!flat.empty()) {
+            Vec2 c = centroid_xy(flat);
+            if (!clip.starts_with("ledge_")) {
+                hand.m[12] -= (c.x - bind_xy.x);
+                hand.m[13] -= (c.y - bind_xy.y);
+            }
+        }
+    }
+
+    if (clip == "crouch" || clip == "crouch_walk" || clip == "die" || clip == "climb_pull" || clip == "climb_stand") {
+        float floor_z = 1e9f;
+        for (const auto& v : flat) {
+            if (v.z < floor_z) floor_z = v.z;
+        }
+        if (floor_z < 1e8f) {
+            hand.m[14] -= (floor_z + lift);
+        }
+    }
+
+    if (hand_blend_from.has_value()) {
+        float x = std::clamp(blend_t / MOVE_BLEND_TIME, 0.0f, 1.0f);
+        float amount = x * x * (3.0f - 2.0f * x);
+        const Mat4& old = *hand_blend_from;
+        for (int col = 0; col < 4; ++col) {
+            for (int row = 0; row < 3; ++row) {
+                hand.m[col * 4 + row] = old.m[col * 4 + row] + (hand.m[col * 4 + row] - old.m[col * 4 + row]) * amount;
+            }
+        }
+        auto unit = [](Vec3 v) -> Vec3 {
+            float n = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+            if (n < 1e-6f) n = 1e-6f;
+            return {v.x / n, v.y / n, v.z / n};
+        };
+        Vec3 x_axis = unit({hand.m[0], hand.m[1], hand.m[2]});
+        Vec3 y_axis = {hand.m[4], hand.m[5], hand.m[6]};
+        float dot = x_axis.x * y_axis.x + x_axis.y * y_axis.y + x_axis.z * y_axis.z;
+        y_axis = unit({y_axis.x - x_axis.x * dot, y_axis.y - x_axis.y * dot, y_axis.z - x_axis.z * dot});
+        Vec3 z_axis = {
+            x_axis.y * y_axis.z - x_axis.z * y_axis.y,
+            x_axis.z * y_axis.x - x_axis.x * y_axis.z,
+            x_axis.x * y_axis.y - x_axis.y * y_axis.x
+        };
+        hand.m[0] = x_axis.x; hand.m[1] = x_axis.y; hand.m[2] = x_axis.z;
+        hand.m[4] = y_axis.x; hand.m[5] = y_axis.y; hand.m[6] = y_axis.z;
+        hand.m[8] = z_axis.x; hand.m[9] = z_axis.y; hand.m[10] = z_axis.z;
+    }
+
+    return hand;
+}
+
+std::optional<Mat4> Cj::weapon_matrix(Vec3 feet) const {
+    auto hand = hand_model_matrix();
     if (!hand) return std::nullopt;
     Mat4 body = matrix(feet);
     return mat_mul(body, *hand);
@@ -484,6 +583,7 @@ void Cj::snap_sit(float car_yaw) {
     clip = "car_sit";
     t = 0.0f;
     blend_from = std::nullopt;
+    hand_blend_from = std::nullopt;
     blend_t = MOVE_BLEND_TIME;
 }
 
@@ -663,57 +763,74 @@ Mat4 Cj::seated_matrix(const Car& car) const {
     return m;
 }
 
-std::vector<std::vector<Vec3>> Cj::posed() {
+std::vector<std::vector<Vec3>> Cj::raw_posed() const {
     auto driving_anim = driving_animation();
-    const Animation* anim_ptr = nullptr;
-    float anim_time = t;
+    const Animation* base_anim = nullptr;
+    float base_time = 0.0f;
     if (driving_anim) {
-        anim_ptr = &*driving_anim;
-        anim_time = 0.0f;
+        base_anim = &*driving_anim;
+        base_time = 0.0f;
     } else {
         auto anim_it = clips.find(clip);
         if (anim_it != clips.end()) {
-            anim_ptr = &anim_it->second;
+            base_anim = &anim_it->second;
+            base_time = t;
+        }
+    }
+    std::optional<std::pair<const Animation*, float>> base_opt;
+    if (base_anim) base_opt = std::make_pair(base_anim, base_time);
+
+    std::optional<std::pair<const Animation*, float>> over_opt;
+    if (aim_overlay.has_value()) {
+        auto over_it = clips.find(*aim_overlay);
+        if (over_it != clips.end()) {
+            over_opt = std::make_pair(&over_it->second, aim_time);
         }
     }
 
-    std::vector<std::vector<Vec3>> all_parts;
-    all_parts.reserve(parts.size());
+    auto aim_adj = handgun_adjustment();
 
-    std::vector<Vec3> flat;
+    std::vector<std::vector<Vec3>> out;
+    out.reserve(parts.size());
     for (const auto& p : parts) {
-        std::vector<Vec3> posed_verts;
-        if (anim_ptr) {
-            posed_verts = p.ped.pose(*anim_ptr, anim_time);
-        } else {
-            posed_verts = p.ped.bind_pose();
-        }
-        flat.insert(flat.end(), posed_verts.begin(), posed_verts.end());
-        all_parts.push_back(std::move(posed_verts));
+        out.push_back(p.ped.pose_aim(base_opt, over_opt, aim_adj));
+    }
+    return out;
+}
+
+std::vector<std::vector<Vec3>> Cj::posed() {
+    auto all_parts = raw_posed();
+    std::vector<Vec3> flat;
+    for (const auto& part_verts : all_parts) {
+        flat.insert(flat.end(), part_verts.begin(), part_verts.end());
     }
 
-    if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit") {
+    if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit" && !clip.ends_with("_pedal")) {
         Vec2 c = centroid_xy(flat);
         Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
 
-        for (auto& part_verts : all_parts) {
-            for (auto& v : part_verts) {
-                v.x -= shift.x;
-                v.y -= shift.y;
+        if (!clip.starts_with("ledge_")) {
+            for (auto& part_verts : all_parts) {
+                for (auto& v : part_verts) {
+                    v.x -= shift.x;
+                    v.y -= shift.y;
+                }
             }
         }
     }
 
-    if (clip == "crouch" || clip == "crouch_walk") {
+    if (clip == "crouch" || clip == "crouch_walk" || clip == "die" || clip == "climb_pull" || clip == "climb_stand") {
         float floor_z = 1e9f;
         for (const auto& part_verts : all_parts) {
             for (const auto& v : part_verts) {
                 if (v.z < floor_z) floor_z = v.z;
             }
         }
-        for (auto& part_verts : all_parts) {
-            for (auto& v : part_verts) {
-                v.z -= floor_z + lift;
+        if (floor_z < 1e8f) {
+            for (auto& part_verts : all_parts) {
+                for (auto& v : part_verts) {
+                    v.z -= floor_z + lift;
+                }
             }
         }
     }

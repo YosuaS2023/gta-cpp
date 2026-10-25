@@ -399,17 +399,34 @@ std::optional<Ped> Ped::load(std::span<const uint8_t> dff_data) {
     };
 }
 
+static Mat4 aim_joint(Mat4 m, const AimRotation& aim) {
+    float s = std::sin(aim.yaw);
+    float c = std::cos(aim.yaw);
+    float sp = std::sin(aim.pitch);
+    float cp = std::cos(aim.pitch);
+    for (int col = 0; col < 3; ++col) {
+        float x = m.m[col * 4 + 0] * c - m.m[col * 4 + 1] * s;
+        float y = m.m[col * 4 + 0] * s + m.m[col * 4 + 1] * c;
+        float z = m.m[col * 4 + 2];
+        m.m[col * 4 + 0] = x;
+        m.m[col * 4 + 1] = y * cp - z * sp;
+        m.m[col * 4 + 2] = y * sp + z * cp;
+    }
+    return m;
+}
+
 std::vector<Vec3> Ped::bind_pose() const {
-    return pose_aim(std::nullopt, std::nullopt);
+    return pose_aim(std::nullopt, std::nullopt, std::nullopt);
 }
 
 std::vector<Vec3> Ped::pose(const Animation& anim, float t) const {
-    return pose_aim(std::make_pair(&anim, t), std::nullopt);
+    return pose_aim(std::make_pair(&anim, t), std::nullopt, std::nullopt);
 }
 
 std::vector<Vec3> Ped::pose_aim(
     std::optional<std::pair<const Animation*, float>> anim,
-    std::optional<std::pair<const Animation*, float>> over
+    std::optional<std::pair<const Animation*, float>> over,
+    std::optional<AimRotation> aim
 ) const {
     std::vector<std::optional<Keyframe>> samples(bones.size());
 
@@ -468,6 +485,9 @@ std::vector<Vec3> Ped::pose_aim(
             } else {
                 world[bone_idx] = local;
             }
+            if (aim.has_value() && aim->bone == bones[bone_idx].bone_id) {
+                world[bone_idx] = aim_joint(world[bone_idx], *aim);
+            }
         }
 
         std::vector<Mat4> palette(bones.size());
@@ -497,7 +517,12 @@ std::vector<Vec3> Ped::pose_aim(
     return out;
 }
 
-std::optional<Mat4> Ped::bone_matrix(uint32_t id, std::optional<std::pair<const Animation*, float>> anim) const {
+std::optional<Mat4> Ped::bone_matrix(
+    uint32_t id,
+    std::optional<std::pair<const Animation*, float>> anim,
+    std::optional<std::pair<const Animation*, float>> over,
+    std::optional<AimRotation> aim
+) const {
     if (skins.empty()) return std::nullopt;
     const auto& s = skins[0];
 
@@ -510,17 +535,31 @@ std::optional<Mat4> Ped::bone_matrix(uint32_t id, std::optional<std::pair<const 
     for (size_t bone_idx : order) {
         Mat4 local = s.bind_local[bone_idx];
         const auto& bone = bones[bone_idx];
-        if (bone.bone_id != 301 && bone.bone_id != 302 && anim.has_value()) {
-            const auto* a = anim->first;
-            float t = anim->second;
-            for (const auto& b : a->bones) {
-                if (b.bone_id == bone.bone_id || str_iequals(trim_name(b.name), trim_name(bone.name))) {
-                    if (auto k = sample_bone(b, t)) {
-                        Vec3 pos = k->translation.value_or(Vec3{local.m[12], local.m[13], local.m[14]});
-                        local = quat_to_matrix(k->rotation, pos);
+        if (bone.bone_id != 301 && bone.bone_id != 302) {
+            std::optional<Keyframe> sampled_key;
+            if (over.has_value()) {
+                const auto* o = over->first;
+                float to = over->second;
+                for (const auto& b : o->bones) {
+                    if (b.bone_id == bone.bone_id || str_iequals(trim_name(b.name), trim_name(bone.name))) {
+                        sampled_key = sample_bone(b, to);
+                        break;
                     }
-                    break;
                 }
+            }
+            if (!sampled_key.has_value() && anim.has_value()) {
+                const auto* a = anim->first;
+                float tb = anim->second;
+                for (const auto& b : a->bones) {
+                    if (b.bone_id == bone.bone_id || str_iequals(trim_name(b.name), trim_name(bone.name))) {
+                        sampled_key = sample_bone(b, tb);
+                        break;
+                    }
+                }
+            }
+            if (sampled_key.has_value()) {
+                Vec3 pos = sampled_key->translation.value_or(Vec3{local.m[12], local.m[13], local.m[14]});
+                local = quat_to_matrix(sampled_key->rotation, pos);
             }
         }
         if (bone.parent.has_value()) {
@@ -528,8 +567,14 @@ std::optional<Mat4> Ped::bone_matrix(uint32_t id, std::optional<std::pair<const 
         } else {
             world[bone_idx] = local;
         }
+        if (aim.has_value() && aim->bone == bone.bone_id) {
+            world[bone_idx] = aim_joint(world[bone_idx], *aim);
+        }
     }
 
+    for (float val : world[target_idx].m) {
+        if (!std::isfinite(val)) return std::nullopt;
+    }
     return world[target_idx];
 }
 

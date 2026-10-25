@@ -40,6 +40,7 @@ public:
     float motion_t = 0.0f;
 
     std::optional<std::vector<std::vector<Vec3>>> blend_from;
+    std::optional<Mat4> hand_blend_from;
     float blend_t = 0.18f;
     std::string gait = "idle";
     float movement_speed = 0.0f;
@@ -67,6 +68,8 @@ public:
 
     void aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt);
     void aim_pose(float f, float r, float dt);
+    std::optional<AimRotation> handgun_adjustment() const;
+    std::optional<Mat4> hand_model_matrix() const;
     std::optional<Mat4> weapon_matrix(Vec3 feet) const;
 
     void sit_pose(float car_yaw, float dt);
@@ -76,6 +79,7 @@ public:
 
     Mat4 matrix(Vec3 feet) const;
     Mat4 seated_matrix(const Car& car) const;
+    std::vector<std::vector<Vec3>> raw_posed() const;
     std::vector<std::vector<Vec3>> posed();
     void render(Vec3 feet);
     void render_seated(const Car& car);

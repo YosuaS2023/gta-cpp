@@ -1334,6 +1334,62 @@ int main() {
         std::cout << "  ✓ Weapon Parsing, Models Mapping, Inventory Cycling, Reload, Raycast Hitscan, Vehicle Damage & Explosions passed\n";
     }
 
+    {
+        std::cout << "[Test 24] Weapon Hand Socket, Root-Motion Shift Subtraction & Gait Blending...\n";
+
+        sa::SkeletonBone b0{0, "root", 0, std::nullopt, 0};
+        sa::SkeletonBone b3{3, "spine", 1, 0, 1};
+        sa::SkeletonBone b24{24, "r_hand", 2, 1, 2};
+
+        sa::Geometry g;
+        g.pos.push_back(sa::Vec3{0.0f, 0.0f, 0.0f});
+
+        sa::Mat4 b3_mat = sa::Mat4::identity();
+        b3_mat.m[14] = 1.0f;
+        sa::Mat4 b24_mat = sa::Mat4::identity();
+        b24_mat.m[12] = 0.4f;
+
+        sa::Skin s;
+        s.used_bones = {0, 3, 24};
+        s.indices.push_back({0, 3, 24, 0});
+        s.weights.push_back({1.0f, 0.0f, 0.0f, 0.0f});
+        s.inverse_bind = {sa::Mat4::identity(), sa::Mat4::identity(), sa::Mat4::identity()};
+        s.bind_local = {sa::Mat4::identity(), b3_mat, b24_mat};
+
+        sa::Ped ped;
+        ped.geometries.push_back(std::move(g));
+        ped.skins.push_back(std::move(s));
+        ped.bones = {b0, b3, b24};
+        ped.order = {0, 1, 2};
+
+        sa::CjPart part{std::move(ped), 0, {0, 1}};
+        sa::Cj cj;
+        cj.parts.push_back(std::move(part));
+        cj.bind_xy = {0.0f, 0.0f};
+
+        auto idle_hand = cj.hand_model_matrix();
+        assert(idle_hand.has_value());
+        assert(std::abs(idle_hand->m[12] - 0.4f) < 1e-4f);
+
+        sa::Keyframe walk_k{0.0f, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{0.5f, 0.3f, 0.0f}};
+        sa::BoneTrack bt_root{"root", 0, {walk_k}};
+        sa::Animation walk_anim{"walk", {bt_root}};
+        cj.clips["walk"] = walk_anim;
+        cj.clip = "walk";
+
+        auto walk_hand = cj.hand_model_matrix();
+        assert(walk_hand.has_value());
+        assert(std::abs(walk_hand->m[12] - 0.4f) < 1e-4f);
+        assert(std::abs(walk_hand->m[13] - 0.0f) < 1e-4f);
+
+        auto weap_mat = cj.weapon_matrix({10.0f, 20.0f, 0.0f});
+        assert(weap_mat.has_value());
+        assert(std::abs(weap_mat->m[12] - 10.4f) < 1e-4f);
+        assert(std::abs(weap_mat->m[13] - 20.0f) < 1e-4f);
+
+        std::cout << "  ✓ Weapon Hand Socket, Root-Motion Shift Subtraction & Gait Blending passed\n";
+    }
+
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
     return 0;
 }
