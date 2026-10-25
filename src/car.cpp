@@ -865,24 +865,29 @@ void Car::drive_step(const Phys& phys, const World& world, float throttle, float
 
 void Car::resolve_map_body(const Phys& phys, const World& world, Vec3& p, const Vec3& road_normal, float curb) {
     float radius = 0.24f;
-    Vec3 half{std::max(radius, model.half.x), std::max(radius, model.half.y), std::max(radius, model.half.z)};
-    int cx = static_cast<int>(std::max(1.0f, std::ceil((half.x - radius) * 2.0f / 0.4f)));
-    int cy = static_cast<int>(std::max(1.0f, std::ceil((half.y - radius) * 2.0f / 0.4f)));
-    int cz = static_cast<int>(std::max(1.0f, std::ceil((half.z - radius) * 2.0f / 0.4f)));
+    Vec3 half = model.half;
 
     std::vector<std::pair<Vec3, float>> probes;
-    for (int ix = 0; ix <= cx; ++ix) {
-        for (int iy = 0; iy <= cy; ++iy) {
-            for (int iz = 0; iz <= cz; ++iz) {
-                if (ix > 0 && ix < cx && iy > 0 && iy < cy && iz > 0 && iz < cz) continue;
-                Vec3 local{
-                    model.center.x + (half.x - radius) * (2.0f * static_cast<float>(ix) / static_cast<float>(cx) - 1.0f),
-                    model.center.y + (half.y - radius) * (2.0f * static_cast<float>(iy) / static_cast<float>(cy) - 1.0f),
-                    model.center.z + (half.z - radius) * (2.0f * static_cast<float>(iz) / static_cast<float>(cz) - 1.0f)
-                };
-                probes.push_back({local, radius});
-            }
+    if (!model.support_spheres.empty()) {
+        probes.reserve(model.support_spheres.size());
+        for (const auto& s : model.support_spheres) {
+            probes.push_back({s.center, std::max(0.05f, s.radius)});
         }
+    } else {
+        float r_sphere = 0.28f;
+        float z_c = model.center.z;
+        probes = {
+            {{-half.x * 0.85f,  half.y * 0.90f, z_c}, r_sphere},
+            {{ half.x * 0.85f,  half.y * 0.90f, z_c}, r_sphere},
+            {{-half.x * 0.85f, -half.y * 0.90f, z_c}, r_sphere},
+            {{ half.x * 0.85f, -half.y * 0.90f, z_c}, r_sphere},
+            {{ 0.0f,           half.y * 0.95f, z_c}, r_sphere},
+            {{ 0.0f,          -half.y * 0.95f, z_c}, r_sphere},
+            {{-half.x * 0.95f, 0.0f,           z_c}, r_sphere},
+            {{ half.x * 0.95f, 0.0f,           z_c}, r_sphere},
+            {{-half.x * 0.40f, 0.0f, z_c + half.z * 0.80f}, r_sphere},
+            {{ half.x * 0.40f, 0.0f, z_c + half.z * 0.80f}, r_sphere}
+        };
     }
 
     Mat4 m = matrix();
@@ -1015,8 +1020,8 @@ void Car::drive(const Phys& phys, const World& world, float throttle, float stee
     float radius = std::sqrt(model.half.x * model.half.x + model.half.y * model.half.y + model.half.z * model.half.z);
     float angular = std::sqrt(yaw_rate * yaw_rate + dynamics.pitch_velocity * dynamics.pitch_velocity + dynamics.roll_velocity * dynamics.roll_velocity);
     float motion = std::sqrt(speed * speed + lateral_speed * lateral_speed + vertical_speed * vertical_speed) + angular * radius;
-    float dt_capped = std::min(0.1f, dt);
-    int steps = static_cast<int>(std::clamp(std::ceil(std::max(dt_capped * 60.0f, motion * dt_capped / 0.3f)), 1.0f, 64.0f));
+    float dt_capped = std::min(0.05f, dt);
+    int steps = static_cast<int>(std::clamp(std::ceil(std::max(dt_capped * 60.0f, motion * dt_capped / 0.4f)), 1.0f, 6.0f));
 
     bool stopping = (throttle * speed < 0.0f && std::abs(speed) >= 0.5f);
     float sub_dt = dt_capped / static_cast<float>(steps);
@@ -1440,6 +1445,18 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     auto dff_data = world.read_file(def.model + ".dff");
     if (!dff_data) return std::nullopt;
 
+    std::vector<ColSphere> support_spheres;
+    auto cols = parse_col(*dff_data);
+    for (const auto& c_item : cols) {
+        if (str_iequals(c_item.name, def.model) || str_iequals(c_item.name, def.model + "_col")) {
+            support_spheres = c_item.spheres;
+            break;
+        }
+    }
+    if (support_spheres.empty() && !cols.empty()) {
+        support_spheres = cols[0].spheres;
+    }
+
     auto atomics = dff_atomics(*dff_data);
     if (!atomics) return std::nullopt;
 
@@ -1615,6 +1632,7 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     cm.glass_list = glass_list;
     cm.wheel_list = wheel_list;
     cm.wheels = std::move(wheels);
+    cm.support_spheres = std::move(support_spheres);
     cm.half = half;
     cm.center = center;
     cm.seat = seat;

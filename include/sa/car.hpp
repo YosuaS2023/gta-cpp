@@ -37,6 +37,7 @@ public:
     uint32_t wheel_list = 0;
     std::vector<WheelPlacement> wheels;
     std::vector<CarDoor> doors;
+    std::vector<ColSphere> support_spheres;
     Vec3 half{1.0f, 2.0f, 0.7f};
     Vec3 center{0.0f, 0.0f, 0.0f};
     Vec3 seat{-0.4f, 0.0f, 0.0f};
