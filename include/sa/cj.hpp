@@ -71,6 +71,7 @@ public:
 
     void aim_weapon_stance(int32_t model, float f, float r, bool crouched, float dt);
     void aim_pose(float f, float r, float dt);
+    void stop_aim();
     void trigger_fire_recoil(int32_t model_id, bool crouched, float custom_duration = 0.22f);
     std::optional<AimRotation> handgun_adjustment() const;
     std::optional<Mat4> hand_model_matrix() const;

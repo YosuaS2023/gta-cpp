@@ -346,7 +346,20 @@ void Cj::update(Vec2 vel, float dt) {
     }
 }
 
+void Cj::stop_aim() {
+    if (aim_overlay.has_value()) {
+        hand_blend_from = hand_model_matrix();
+        blend_from = posed();
+        blend_t = 0.0f;
+        aim_overlay = std::nullopt;
+        recoil_timer = 0.0f;
+    }
+    aim_pitch = 0.0f;
+}
+
 void Cj::movement_pose(bool crouched, bool airborne, float dt) {
+    aim_pitch += (0.0f - aim_pitch) * std::min(1.0f, 15.0f * dt);
+
     bool landed = jump_airborne && !airborne;
     jump_airborne = airborne;
 
@@ -359,6 +372,8 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
     }
 
     if (action.has_value()) {
+        aim_overlay = std::nullopt;
+        recoil_timer = 0.0f;
         action_t += std::max(0.0f, dt);
         auto it = clips.find(*action);
         float dur = (it != clips.end()) ? it->second.duration() : 0.0f;
@@ -382,6 +397,8 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
             motion_key = "idle";
             transition(gait, 0.0f);
         }
+        aim_overlay = std::nullopt;
+        recoil_timer = 0.0f;
         return;
     }
 
@@ -400,9 +417,13 @@ void Cj::movement_pose(bool crouched, bool airborne, float dt) {
         }
         t = motion_t;
     }
+    aim_overlay = std::nullopt;
+    recoil_timer = 0.0f;
 }
 
 bool Cj::act(std::string_view key_sv) {
+    aim_overlay = std::nullopt;
+    recoil_timer = 0.0f;
     std::string key(key_sv);
     if (key.rfind("jump_launch", 0) != 0) {
         jump_pending = false;
@@ -521,7 +542,22 @@ void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float
     }
     if (crouched) {
         action = std::nullopt;
-        movement_pose(true, false, dt);
+        std::string move_key = (movement_speed > 0.3f) ? "crouch_walk" : "crouch";
+        auto it = clips.find(move_key);
+        if (it != clips.end()) {
+            float anim_dur = it->second.duration();
+            if (motion_key != move_key) {
+                motion_key = move_key;
+                motion_t = 0.0f;
+                transition(move_key, 0.0f);
+            }
+            if (move_key == "crouch") {
+                motion_t = std::min(motion_t + dt, anim_dur);
+            } else {
+                motion_t = std::fmod(motion_t + dt, anim_dur);
+            }
+            t = motion_t;
+        }
         blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
         if (std::string_view(key) == "aim_handgun") key = "duck_handgun";
         else if (std::string_view(key) == "aim_silenced") key = "duck_silenced";
@@ -669,6 +705,8 @@ std::optional<Mat4> Cj::weapon_matrix(Vec3 feet) const {
 }
 
 void Cj::sit_pose(float car_yaw, float dt) {
+    aim_overlay = std::nullopt;
+    recoil_timer = 0.0f;
     heading = car_yaw;
     action = std::nullopt;
     blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
@@ -691,9 +729,13 @@ void Cj::snap_sit(float car_yaw) {
     blend_from = std::nullopt;
     hand_blend_from = std::nullopt;
     blend_t = MOVE_BLEND_TIME;
+    aim_overlay = std::nullopt;
+    recoil_timer = 0.0f;
 }
 
 void Cj::driving_pose(const Car& car, float gas, float skill, float dt) {
+    aim_overlay = std::nullopt;
+    recoil_timer = 0.0f;
     if (!std::isfinite(dt) || dt <= 0.0f) return;
     float speed = std::sqrt(car.speed * car.speed + car.lateral_speed * car.lateral_speed + car.vertical_speed * car.vertical_speed);
     bool low = (car.handling.model_flags & 0x800) != 0 || (car.handling.handling_flags & 0x800) != 0 || car.model.half.z < 0.65f;

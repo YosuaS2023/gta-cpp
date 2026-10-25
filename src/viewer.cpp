@@ -418,10 +418,17 @@ int run_viewer(World& world) {
         if (s_wheel_delta != 0) {
             combat.cycle(s_wheel_delta > 0 ? 1 : -1);
             s_wheel_delta = 0;
+            if (cj) cj->stop_aim();
         }
         if (walking_mode && !driving_car.has_value()) {
-            if (keys.pressed('Q')) combat.cycle(-1);
-            if (keys.pressed('E')) combat.cycle(1);
+            if (keys.pressed('Q')) {
+                combat.cycle(-1);
+                if (cj) cj->stop_aim();
+            }
+            if (keys.pressed('E')) {
+                combat.cycle(1);
+                if (cj) cj->stop_aim();
+            }
             if (keys.pressed('R')) combat.reload_weapon();
         }
 
@@ -511,7 +518,7 @@ int run_viewer(World& world) {
             audio.set_engine_state(std::nullopt);
             audio.set_horn(false);
 
-            bool aiming = (walking_mode && !driving_car.has_value() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0);
+            bool aiming = (walking_mode && !driving_car.has_value() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && combat.reload_remaining() <= 0.0f);
             aim_k += ((aiming ? 1.0f : 0.0f) - aim_k) * std::min(1.0f, 10.0f * dt);
             float target_fov = aiming ? (65.0f * (3.14159265f / 180.0f) * 0.78f) : (65.0f * (3.14159265f / 180.0f));
             fov_y += (target_fov - fov_y) * std::min(1.0f, 12.0f * dt);

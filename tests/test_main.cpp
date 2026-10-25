@@ -1452,6 +1452,24 @@ int main() {
         assert(combat.shells[0].t < 2.5f);
         (void)init_z;
 
+        // 4. Test stopping aim stance resets aim_overlay, recoil, and decays aim_pitch
+        cj.aim_pitch = 0.45f;
+        cj.aim_overlay = "aim_handgun";
+        cj.recoil_timer = 0.15f;
+        cj.movement_pose(false, false, 0.016f);
+        assert(!cj.aim_overlay.has_value());
+        assert(cj.recoil_timer == 0.0f);
+        assert(cj.aim_pitch < 0.45f); // decayed towards zero
+
+        // 5. Test stop_aim directly (used during weapon cycling)
+        cj.aim_overlay = "aim_rifle";
+        cj.recoil_timer = 0.20f;
+        cj.aim_pitch = -0.3f;
+        cj.stop_aim();
+        assert(!cj.aim_overlay.has_value());
+        assert(cj.recoil_timer == 0.0f);
+        assert(cj.aim_pitch == 0.0f);
+
         std::cout << "  ✓ Weapon Recoil Playback, 8-way Strafe Aiming, Shell Casings & Impact Sparks passed\n";
     }
 
