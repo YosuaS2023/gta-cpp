@@ -39,6 +39,12 @@ public:
     Vec3 half{1.0f, 2.0f, 0.7f};
     Vec3 center{0.0f, 0.0f, 0.0f};
     Vec3 seat{-0.4f, 0.0f, 0.0f};
+    Vec3 headlight_l{-0.7f, 1.8f, -0.05f};
+    Vec3 headlight_r{0.7f, 1.8f, -0.05f};
+    Vec3 taillight_l{-0.7f, -1.8f, 0.05f};
+    Vec3 taillight_r{0.7f, -1.8f, 0.05f};
+    Vec3 reverse_light{0.0f, -1.8f, 0.05f};
+    Vec3 exhaust{-0.5f, -2.0f, -0.3f};
     float wheel_radius = 0.35f;
     float wheel_radius_rear = 0.35f;
 
@@ -78,13 +84,22 @@ public:
 
     SuspensionState susp_state;
 
+    bool manual_lights = false;
+    bool headlights_active = false;
+    bool brake_lights_active = false;
+    bool reverse_lights_active = false;
+    float headlight_brightness = 0.0f;
+
     Vec3 forward() const;
     Vec3 right() const;
     Vec3 up() const;
     Mat4 matrix() const;
 
+    void toggle_headlights();
+    void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
     void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt);
     void render() const;
+    void render_lights(const Vec3& cam_pos) const;
 };
 
 class VehicleManager {
@@ -109,6 +124,7 @@ public:
     void step(const Phys& phys, const World& world, float dt);
     void render(float ambient = 0.38f) const;
     void render(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) const;
+    void render_lights(const Vec3& cam_pos) const;
 
 private:
     std::unordered_map<std::string, uint32_t> m_generic_textures;

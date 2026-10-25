@@ -903,6 +903,72 @@ int main() {
         std::cout << "  ✓ seated cabin ergonomics, steering wheel weights, reverse lookback, and seated matrix passed\n";
     }
 
+    {
+        sa::Car car;
+        car.model.half = {1.0f, 2.0f, 0.7f};
+        assert(car.model.headlight_l.x < 0.0f);
+        assert(car.model.headlight_r.x > 0.0f);
+        assert(car.model.headlight_l.y > 0.0f);
+        assert(car.model.taillight_l.x < 0.0f);
+        assert(car.model.taillight_r.x > 0.0f);
+        assert(car.model.taillight_l.y < 0.0f);
+        assert(std::abs(car.model.headlight_l.x + car.model.headlight_r.x) < 1e-4f);
+        assert(std::abs(car.model.taillight_l.x + car.model.taillight_r.x) < 1e-4f);
+
+        car.update_lights(12.0f, 0.0f, 0.0f, false, 0.1f);
+        assert(!car.headlights_active);
+        assert(car.headlight_brightness == 0.0f);
+
+        car.update_lights(0.0f, 0.0f, 0.0f, false, 0.1f);
+        assert(car.headlights_active);
+        assert(car.headlight_brightness > 0.0f);
+
+        for (int i = 0; i < 20; ++i) {
+            car.update_lights(0.0f, 0.0f, 0.0f, false, 0.1f);
+        }
+        assert(car.headlight_brightness >= 0.99f);
+
+        sa::Car car_rain;
+        car_rain.update_lights(14.0f, 0.8f, 0.0f, false, 0.1f);
+        assert(car_rain.headlights_active);
+
+        sa::Car car_manual;
+        assert(!car_manual.manual_lights);
+        car_manual.toggle_headlights();
+        assert(car_manual.manual_lights);
+        assert(car_manual.headlights_active);
+        car_manual.update_lights(12.0f, 0.0f, 0.0f, false, 0.1f);
+        assert(car_manual.headlights_active);
+        car_manual.toggle_headlights();
+        assert(!car_manual.headlights_active);
+
+        car.speed = 10.0f;
+        car.update_lights(12.0f, 0.0f, -1.0f, false, 0.05f);
+        assert(car.brake_lights_active);
+
+        car.update_lights(12.0f, 0.0f, 0.0f, true, 0.05f);
+        assert(car.brake_lights_active);
+
+        car.update_lights(12.0f, 0.0f, 1.0f, false, 0.05f);
+        assert(!car.brake_lights_active);
+
+        car.current_gear = 0;
+        car.speed = -2.0f;
+        car.update_lights(12.0f, 0.0f, -1.0f, false, 0.05f);
+        assert(car.reverse_lights_active);
+
+        car.current_gear = 1;
+        car.update_lights(12.0f, 0.0f, 1.0f, false, 0.05f);
+        assert(!car.reverse_lights_active);
+
+        car.headlight_brightness = 1.0f;
+        car.brake_lights_active = true;
+        car.reverse_lights_active = true;
+        car.render_lights({0.0f, 0.0f, 0.0f});
+
+        std::cout << "  ✓ vehicle headlights, road beam projection, brake flares, and reverse lights passed\n";
+    }
+
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
     return 0;
 }

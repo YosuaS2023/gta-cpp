@@ -528,6 +528,151 @@ void Car::render() const {
     glPopMatrix();
 }
 
+void Car::toggle_headlights() {
+    manual_lights = true;
+    headlights_active = !headlights_active;
+}
+
+void Car::update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt) {
+    if (!manual_lights) {
+        bool auto_on = (time_hour < 6.5f || time_hour > 19.5f || rain_intensity > 0.25f);
+        headlights_active = auto_on;
+    }
+
+    float target_bright = headlights_active ? 1.0f : 0.0f;
+    float rate = 5.0f * dt;
+    if (headlight_brightness < target_bright) {
+        headlight_brightness = std::min(target_bright, headlight_brightness + rate);
+    } else if (headlight_brightness > target_bright) {
+        headlight_brightness = std::max(target_bright, headlight_brightness - rate);
+    }
+
+    brake_lights_active = ((throttle < 0.0f && speed > 0.3f) || handbrake);
+    reverse_lights_active = (current_gear == 0 && (throttle < 0.0f || speed < -0.1f));
+}
+
+void Car::render_lights(const Vec3& cam_pos) const {
+    if (headlight_brightness <= 0.01f && !brake_lights_active && !reverse_lights_active) {
+        return;
+    }
+
+    Vec3 f = forward();
+    Vec3 r = right();
+    Vec3 u = up();
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+
+    if (headlight_brightness > 0.02f) {
+        glBlendFunc(GL_ONE, GL_ONE);
+
+        auto draw_beam = [&](const Vec3& local_light) {
+            Vec3 start = pos + r * local_light.x + f * local_light.y + u * local_light.z;
+            start.z = std::min(start.z, pos.z + 0.1f);
+
+            float beam_len = 26.0f;
+            float spread_w = 3.2f;
+            float dip_z = -1.2f;
+
+            Vec3 end_c = start + f * beam_len + Vec3{0.0f, 0.0f, dip_z};
+            Vec3 end_l = end_c - r * spread_w;
+            Vec3 end_r = end_c + r * spread_w;
+
+            float br = headlight_brightness * 0.32f;
+
+            glBegin(GL_TRIANGLES);
+            glColor4f(br * 1.0f, br * 0.95f, br * 0.80f, 1.0f);
+            glVertex3f(start.x, start.y, start.z);
+
+            glColor4f(0.0f, 0.0f, 0.0f, 0.0f);
+            glVertex3f(end_l.x, end_l.y, end_l.z);
+            glVertex3f(end_r.x, end_r.y, end_r.z);
+            glEnd();
+        };
+
+        draw_beam(model.headlight_l);
+        draw_beam(model.headlight_r);
+    }
+
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+
+    auto draw_corona = [&](const Vec3& local_pt, const Vec3& normal, const Vec3& color, float base_radius, float alpha) {
+        Vec3 world_pt = pos + r * local_pt.x + f * local_pt.y + u * local_pt.z;
+        Vec3 to_cam = cam_pos - world_pt;
+        float dist_sq = to_cam.x * to_cam.x + to_cam.y * to_cam.y + to_cam.z * to_cam.z;
+        if (dist_sq < 1e-4f) return;
+        float dist = std::sqrt(dist_sq);
+        Vec3 cam_dir = to_cam / dist;
+
+        float facing = cam_dir.x * normal.x + cam_dir.y * normal.y + cam_dir.z * normal.z;
+        if (facing <= 0.0f) return;
+
+        float atten = std::min(1.0f, 100.0f / (dist + 10.0f));
+        float rad = base_radius * (0.8f + 0.5f * facing) * (1.0f + 0.02f * std::min(dist, 50.0f));
+        float final_a = alpha * facing * atten;
+
+        Vec3 cam_up{0.0f, 0.0f, 1.0f};
+        Vec3 cam_r{
+            cam_up.y * cam_dir.z - cam_up.z * cam_dir.y,
+            cam_up.z * cam_dir.x - cam_up.x * cam_dir.z,
+            cam_up.x * cam_dir.y - cam_up.y * cam_dir.x
+        };
+        float r_len = std::sqrt(cam_r.x * cam_r.x + cam_r.y * cam_r.y + cam_r.z * cam_r.z);
+        if (r_len > 1e-4f) { cam_r = cam_r / r_len; } else { cam_r = {1.0f, 0.0f, 0.0f}; }
+        cam_up = Vec3{
+            cam_dir.y * cam_r.z - cam_dir.z * cam_r.y,
+            cam_dir.z * cam_r.x - cam_dir.x * cam_r.z,
+            cam_dir.x * cam_r.y - cam_dir.y * cam_r.x
+        };
+
+        glBegin(GL_TRIANGLE_FAN);
+        glColor4f(color.x, color.y, color.z, final_a);
+        glVertex3f(world_pt.x, world_pt.y, world_pt.z);
+
+        glColor4f(0.0f, 0.0f, 0.0f, 0.0f);
+        constexpr int SEGMENTS = 8;
+        constexpr float TAU = 6.2831853f;
+        for (int i = 0; i <= SEGMENTS; ++i) {
+            float ang = static_cast<float>(i) * (TAU / static_cast<float>(SEGMENTS));
+            float ca = std::cos(ang) * rad;
+            float sa = std::sin(ang) * rad;
+            Vec3 p = world_pt + cam_r * ca + cam_up * sa;
+            glVertex3f(p.x, p.y, p.z);
+        }
+        glEnd();
+    };
+
+    if (headlight_brightness > 0.02f) {
+        Vec3 hl_col{1.0f, 0.96f, 0.85f};
+        draw_corona(model.headlight_l, f, hl_col, 0.28f, headlight_brightness);
+        draw_corona(model.headlight_r, f, hl_col, 0.28f, headlight_brightness);
+    }
+
+    Vec3 rear_normal = Vec3{-f.x, -f.y, -f.z};
+    if (brake_lights_active) {
+        Vec3 brake_col{1.0f, 0.12f, 0.08f};
+        draw_corona(model.taillight_l, rear_normal, brake_col, 0.42f, 1.0f);
+        draw_corona(model.taillight_r, rear_normal, brake_col, 0.42f, 1.0f);
+    } else if (headlight_brightness > 0.02f) {
+        Vec3 tail_col{0.7f, 0.05f, 0.05f};
+        draw_corona(model.taillight_l, rear_normal, tail_col, 0.22f, headlight_brightness * 0.75f);
+        draw_corona(model.taillight_r, rear_normal, tail_col, 0.22f, headlight_brightness * 0.75f);
+    }
+
+    if (reverse_lights_active) {
+        Vec3 rev_col{0.9f, 0.95f, 1.0f};
+        draw_corona(model.reverse_light, rear_normal, rev_col, 0.25f, 0.9f);
+    }
+
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glEnable(GL_CULL_FACE);
+    glEnable(GL_TEXTURE_2D);
+}
+
 VehicleManager VehicleManager::load(World& world, GlGpu& gpu) {
     VehicleManager mgr;
     if (auto p = resolve_path(world.root, "data/vehicles.ide")) {
@@ -739,10 +884,38 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     };
 
     Vec3 seat{-half.x * 0.4f, 0.0f, 0.0f};
+    Vec3 headlight_l{-half.x * 0.72f, half.y * 0.95f, -0.05f};
+    Vec3 headlight_r{half.x * 0.72f, half.y * 0.95f, -0.05f};
+    Vec3 taillight_l{-half.x * 0.72f, -half.y * 0.95f, 0.05f};
+    Vec3 taillight_r{half.x * 0.72f, -half.y * 0.95f, 0.05f};
+    Vec3 reverse_light{0.0f, -half.y * 0.95f, 0.05f};
+    Vec3 exhaust{-half.x * 0.5f, -half.y * 0.98f, -half.z * 0.6f};
+
     for (const auto& f : frames) {
+        std::string fn = to_lower(f.first);
         if (str_iequals(f.first, "ped_frontseat")) {
             seat = Vec3{-std::abs(f.second[3][0]), f.second[3][1], f.second[3][2]};
-            break;
+        } else if (fn == "headlight_l" || fn == "headlights_l") {
+            headlight_l = Vec3{-std::abs(f.second[3][0]), f.second[3][1], f.second[3][2]};
+        } else if (fn == "headlight_r" || fn == "headlights_r") {
+            headlight_r = Vec3{std::abs(f.second[3][0]), f.second[3][1], f.second[3][2]};
+        } else if (fn == "headlights" || fn == "headlight") {
+            float x_off = std::abs(f.second[3][0]);
+            if (x_off < 0.1f) x_off = half.x * 0.72f;
+            headlight_l = Vec3{-x_off, f.second[3][1], f.second[3][2]};
+            headlight_r = Vec3{x_off, f.second[3][1], f.second[3][2]};
+        } else if (fn == "taillight_l" || fn == "taillights_l") {
+            taillight_l = Vec3{-std::abs(f.second[3][0]), f.second[3][1], f.second[3][2]};
+        } else if (fn == "taillight_r" || fn == "taillights_r") {
+            taillight_r = Vec3{std::abs(f.second[3][0]), f.second[3][1], f.second[3][2]};
+        } else if (fn == "taillights" || fn == "taillight") {
+            float x_off = std::abs(f.second[3][0]);
+            if (x_off < 0.1f) x_off = half.x * 0.72f;
+            taillight_l = Vec3{-x_off, f.second[3][1], f.second[3][2]};
+            taillight_r = Vec3{x_off, f.second[3][1], f.second[3][2]};
+            reverse_light = Vec3{0.0f, f.second[3][1], f.second[3][2]};
+        } else if (fn == "exhaust") {
+            exhaust = Vec3{f.second[3][0], f.second[3][1], f.second[3][2]};
         }
     }
 
@@ -754,6 +927,12 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     cm.half = half;
     cm.center = center;
     cm.seat = seat;
+    cm.headlight_l = headlight_l;
+    cm.headlight_r = headlight_r;
+    cm.taillight_l = taillight_l;
+    cm.taillight_r = taillight_r;
+    cm.reverse_light = reverse_light;
+    cm.exhaust = exhaust;
     cm.wheel_radius = wheel_radius;
     cm.wheel_radius_rear = wheel_radius_rear;
     return cm;
@@ -834,6 +1013,12 @@ void VehicleManager::render(const Vec3& ambient, const Vec3& directional, const 
         car.render();
     }
     end_vehicle_lighting();
+}
+
+void VehicleManager::render_lights(const Vec3& cam_pos) const {
+    for (const auto& car : cars) {
+        car.render_lights(cam_pos);
+    }
 }
 
 }

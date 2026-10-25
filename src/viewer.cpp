@@ -353,6 +353,15 @@ int run_viewer(World& world) {
         if (keys.pressed('U')) {
             weather_sys.forced_weather = std::nullopt;
         }
+        if (keys.pressed('H')) {
+            if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+                veh_mgr.cars[*driving_car].toggle_headlights();
+            } else {
+                for (auto& c : veh_mgr.cars) {
+                    c.toggle_headlights();
+                }
+            }
+        }
 
         if (time_advancing) {
             game_time += dt * 0.25f;
@@ -500,6 +509,18 @@ int run_viewer(World& world) {
         Mat4 proj_mat = projection_matrix(fov_y, aspect, 1.0f, streamer.lod_far);
         WeatherSky sky = weather_sys.update(timecyc, cam_pos, game_time, dt);
 
+        for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
+            if (driving_car.has_value() && *driving_car == i) {
+                float throttle = 0.0f;
+                if (is_key_down('W')) throttle += 1.0f;
+                if (is_key_down('S')) throttle -= 1.0f;
+                bool handbrake = is_key_down(VK_SPACE);
+                veh_mgr.cars[i].update_lights(game_time, sky.rain, throttle, handbrake, dt);
+            } else {
+                veh_mgr.cars[i].update_lights(game_time, sky.rain, 0.0f, false, dt);
+            }
+        }
+
         float effective_fog_far = std::min(streamer.lod_far, sky.far_clip);
         float effective_fog_start = std::clamp(sky.fog_start, 0.0f, effective_fog_far - 10.0f);
 
@@ -520,6 +541,7 @@ int run_viewer(World& world) {
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
             veh_mgr.render(sky.object_ambient, sky.directional, sky.sun_dir);
+            veh_mgr.render_lights(cam_pos);
         }
 
         if (!driving_car.has_value() && walking_mode && cj) {
@@ -575,7 +597,7 @@ int run_viewer(World& world) {
             const char* mat_name = g_hit ? surface_name(g_hit->material) : "AIR";
             float ground_z = g_hit ? g_hit->height : 0.0f;
 
-            wchar_t mode_str[64];
+            wchar_t mode_str[128];
             if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
                 const auto& car = veh_mgr.cars[*driving_car];
                 float kmh = std::abs(car.speed) * 3.6f;
@@ -585,7 +607,8 @@ int run_viewer(World& world) {
                                     (car.current_gear == 3) ? "3" :
                                     (car.current_gear == 4) ? "4" :
                                     (car.current_gear == 5) ? "5" : "6";
-                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive");
+                const char* lt_str = car.headlights_active ? (car.manual_lights ? "LIGHTS:ON" : "LIGHTS:AUTO") : (car.manual_lights ? "LIGHTS:OFF" : "LIGHTS:DAY");
+                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs] [%hs%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive", lt_str, car.brake_lights_active ? " BRAKE" : "");
             } else if (walking_mode) {
                 if (cj) {
                     swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());
