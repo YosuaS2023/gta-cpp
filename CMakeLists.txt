@@ -37,6 +37,7 @@ add_library(sa_core STATIC
     src/timecyc.cpp
     src/weather.cpp
     src/tire_fx.cpp
+    src/hud.cpp
 )
 
 target_include_directories(sa_core PUBLIC

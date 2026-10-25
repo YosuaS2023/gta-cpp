@@ -16,6 +16,7 @@
 #include "sa/tire_fx.hpp"
 #include "sa/timecyc.hpp"
 #include "sa/weather.hpp"
+#include "sa/hud.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -1023,6 +1024,54 @@ int main() {
         assert(fx.active_skid_points() > 0 || fx.active_particles() > 0);
 
         std::cout << "  ✓ 3D tire skid marks and dynamic smoke particles passed\n";
+    }
+
+    {
+        std::cout << "[Test 21: Circular Radar mini-map, speedometer gauge, and HUD status bars]\n";
+        sa::Hud hud;
+        assert(hud.visible);
+        assert(hud.show_radar);
+        assert(hud.show_speedo);
+        assert(hud.show_status);
+        assert(hud.show_clock);
+        assert(hud.show_coords);
+
+        assert(sa::Hud::text_width("120", 1.0f) == 18.0f);
+        assert(sa::Hud::text_width("KM/H", 2.0f) == 48.0f);
+
+        sa::Hud::draw_rect(0.0f, 0.0f, 10.0f, 10.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_rect_outline(0.0f, 0.0f, 10.0f, 10.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_circle(50.0f, 50.0f, 20.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_circle_outline(50.0f, 50.0f, 20.0f, 2.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_arc(50.0f, 50.0f, 15.0f, 20.0f, 0.0f, 180.0f, 16, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_triangle(0.0f, 0.0f, 5.0f, 10.0f, -5.0f, 10.0f, {1.0f, 1.0f, 1.0f, 1.0f});
+        sa::Hud::draw_text(10.0f, 10.0f, "GTA SA 2026", 1.5f, {1.0f, 1.0f, 1.0f, 1.0f});
+
+        sa::HudState state;
+        state.player_pos = {2490.0f, -1670.0f, 15.0f};
+        state.player_yaw = 1.57f;
+        state.cam_yaw = 0.0f;
+        state.time_hours = 21.5f;
+        state.fps = 120.0f;
+        state.player_health = 85.0f;
+        state.player_armor = 50.0f;
+        state.blips.push_back({{2500.0f, -1650.0f, 15.0f}, {1.0f, 0.9f, 0.2f, 1.0f}, 5.0f, 0});
+
+        hud.render(1280, 720, state);
+
+        state.in_vehicle = true;
+        state.vehicle_speed = 35.0f;
+        state.vehicle_gear = 3;
+        state.handbrake = true;
+        state.headlights = true;
+        state.vehicle_health = 950.0f;
+
+        hud.render(1920, 1080, state);
+
+        hud.visible = false;
+        hud.render(1280, 720, state);
+
+        std::cout << "  ✓ Circular Radar mini-map, speedometer gauge, and HUD status bars passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

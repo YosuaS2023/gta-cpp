@@ -6,6 +6,7 @@
 #include "sa/car.hpp"
 #include "sa/timecyc.hpp"
 #include "sa/weather.hpp"
+#include "sa/hud.hpp"
 #include "sa/game_paths.hpp"
 #include <windows.h>
 #include <GL/gl.h>
@@ -157,6 +158,9 @@ int run_viewer(World& world) {
     if (auto g = phys.ground(world, p_gw, 50.0f)) p_gw.z = *g + 0.8f;
     veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, -1, -1);
 
+    Hud hud;
+    hud.init(world, gpu);
+
     Vec3 spawn_pos{2495.0f, -1685.0f, 15.0f};
     if (auto g = phys.ground(world, spawn_pos, 50.0f)) spawn_pos.z = *g;
 
@@ -192,6 +196,7 @@ int run_viewer(World& world) {
     std::cout << "    Tab: Toggle cursor lock\n";
     std::cout << "    1 - 6: Teleport to iconic landmarks\n";
     std::cout << "    H: Toggle vehicle headlights (auto on at night / rain)\n";
+    std::cout << "    F7: Toggle Radar / Speedometer HUD\n";
     std::cout << "    [ / ]: Change hour (Time of day - test night at 21:00 or 0:00)\n";
     std::cout << "    T: Toggle 24-hour day/night time flow\n";
     std::cout << "    K / L: Cycle GTA SA weather presets\n";
@@ -362,6 +367,9 @@ int run_viewer(World& world) {
                     c.toggle_headlights();
                 }
             }
+        }
+        if (keys.pressed(VK_F7)) {
+            hud.visible = !hud.visible;
         }
 
         if (time_advancing) {
@@ -578,6 +586,43 @@ int run_viewer(World& world) {
             glLoadMatrixf(view_mat.data());
             weather_sys.render_rain(cam_pos, dt);
         }
+
+        HudState hud_state;
+        if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+            const auto& c = veh_mgr.cars[*driving_car];
+            hud_state.player_pos = c.pos;
+            hud_state.player_yaw = c.yaw;
+            hud_state.in_vehicle = true;
+            hud_state.vehicle_speed = c.speed;
+            hud_state.vehicle_gear = c.current_gear;
+            hud_state.handbrake = is_key_down(VK_SPACE);
+            hud_state.headlights = c.headlights_active;
+            hud_state.vehicle_health = 1000.0f;
+            hud_state.vehicle_max_health = 1000.0f;
+        } else if (walking_mode) {
+            hud_state.player_pos = walker.feet;
+            hud_state.player_yaw = cam_yaw;
+            hud_state.in_vehicle = false;
+        } else {
+            hud_state.player_pos = cam_pos;
+            hud_state.player_yaw = cam_yaw;
+            hud_state.in_vehicle = false;
+        }
+        hud_state.cam_yaw = cam_yaw;
+        hud_state.player_health = 100.0f;
+        hud_state.player_armor = 100.0f;
+        hud_state.time_hours = game_time;
+        hud_state.fps = current_fps;
+
+        for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
+            if (driving_car.has_value() && *driving_car == i) continue;
+            HudBlip b;
+            b.pos = veh_mgr.cars[i].pos;
+            b.color = {0.95f, 0.85f, 0.20f, 0.95f};
+            hud_state.blips.push_back(b);
+        }
+
+        hud.render(s_client_w, s_client_h, hud_state);
 
         SwapBuffers(hdc);
 
