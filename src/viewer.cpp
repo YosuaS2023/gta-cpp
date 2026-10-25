@@ -191,9 +191,11 @@ int run_viewer(World& world) {
 
             if (dx != 0 || dy != 0) {
                 float sens = 0.0025f;
-                cam_yaw += dx * sens;
+                cam_yaw -= dx * sens;
                 cam_pitch -= dy * sens;
-                cam_pitch = std::clamp(cam_pitch, -1.55f, 1.55f);
+                float min_pitch = walking_mode ? -1.2f : -1.55f;
+                float max_pitch = walking_mode ? 0.65f : 1.55f;
+                cam_pitch = std::clamp(cam_pitch, min_pitch, max_pitch);
                 SetCursorPos(center_pt.x, center_pt.y);
             }
         }
@@ -214,6 +216,7 @@ int run_viewer(World& world) {
                 if (auto g = phys.ground(world, target, 100.0f)) {
                     walker.feet.z = *g;
                 }
+                cam_pitch = -0.2f;
             }
         };
 
@@ -232,6 +235,7 @@ int run_viewer(World& world) {
                 if (auto g = phys.ground(world, cam_pos, 100.0f)) {
                     walker.feet.z = *g;
                 }
+                cam_pitch = -0.2f;
             }
         }
 
@@ -248,15 +252,21 @@ int run_viewer(World& world) {
         view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 
         if (walking_mode) {
-            Vec2 fwd2{std::sin(cam_yaw), std::cos(cam_yaw)};
-            Vec2 right2{fwd2.y, -fwd2.x};
+            float cy = std::cos(cam_yaw);
+            float sy = std::sin(cam_yaw);
+            float f = 0.0f, r = 0.0f;
+            if (is_key_down('W')) f += 1.0f;
+            if (is_key_down('S')) f -= 1.0f;
+            if (is_key_down('D')) r += 1.0f;
+            if (is_key_down('A')) r -= 1.0f;
+
+            float l = std::max(1.0f, std::sqrt(f * f + r * r));
             float speed = is_key_down(VK_SHIFT) ? 9.0f : 4.5f;
 
-            Vec2 wish{0.0f, 0.0f};
-            if (is_key_down('W')) { wish.x += fwd2.x * speed; wish.y += fwd2.y * speed; }
-            if (is_key_down('S')) { wish.x -= fwd2.x * speed; wish.y -= fwd2.y * speed; }
-            if (is_key_down('A')) { wish.x -= right2.x * speed; wish.y -= right2.y * speed; }
-            if (is_key_down('D')) { wish.x += right2.x * speed; wish.y += right2.y * speed; }
+            Vec2 wish{
+                (cy * f + sy * r) / l * speed,
+                (sy * f - cy * r) / l * speed
+            };
 
             bool pressed = keys.pressed(VK_SPACE);
             walker.crouched = is_key_down('C');
