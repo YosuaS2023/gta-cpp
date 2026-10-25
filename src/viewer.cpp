@@ -1,6 +1,7 @@
 #include "sa/viewer.hpp"
 #include "sa/stream.hpp"
 #include "sa/gl.hpp"
+#include "sa/phys.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -59,6 +60,14 @@ static Vec3 get_sky_top(uint32_t hour) {
 }
 
 int run_viewer(World& world) {
+    std::cout << "[PHYS] Initializing collision and spatial partition...\n";
+    auto t_phys = std::chrono::steady_clock::now();
+    Phys phys = Phys::load(world);
+    auto [covered, solid] = phys.coverage(world);
+    float phys_sec = std::chrono::duration<float>(std::chrono::steady_clock::now() - t_phys).count();
+    std::cout << "[+] Collision loaded in " << phys_sec << "s ("
+              << phys.cols.size() << " models, " << covered << "/" << solid << " instances covered)\n\n";
+
     std::cout << "[VIEWER] Creating Win32 Window & OpenGL Context...\n";
 
     HINSTANCE hInstance = GetModuleHandleW(nullptr);
@@ -82,7 +91,7 @@ int run_viewer(World& world) {
     int win_y = (screen_h - win_h) / 2;
 
     HWND hwnd = CreateWindowExW(
-        0, CLASS_NAME, L"GTA San Andreas C++ Viewer | Press TAB to toggle mouse look",
+        0, CLASS_NAME, L"GTA San Andreas C++ Viewer",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE,
         win_x, win_y, win_w, win_h,
         nullptr, nullptr, hInstance, nullptr
@@ -120,6 +129,9 @@ int run_viewer(World& world) {
     float cam_pitch = -0.1f;
     float fov_y = 65.0f * (3.14159265f / 180.0f);
 
+    bool walking_mode = false;
+    Walker walker(cam_pos);
+
     KeyTracker keys;
     auto prev_time = std::chrono::steady_clock::now();
     int frame_count = 0;
@@ -135,7 +147,9 @@ int run_viewer(World& world) {
 
     std::cout << "[+] Controls:\n";
     std::cout << "    W/A/S/D: Move\n";
-    std::cout << "    Space / Shift: Up / Down (or Fast fly)\n";
+    std::cout << "    V: Toggle Walk / Free-Fly mode\n";
+    std::cout << "    Space / Shift: Up / Down (or Jump in Walk mode)\n";
+    std::cout << "    C: Crouch (in Walk mode)\n";
     std::cout << "    Mouse: Look around\n";
     std::cout << "    Tab: Toggle cursor lock\n";
     std::cout << "    1 - 6: Teleport to iconic landmarks\n";
@@ -183,12 +197,33 @@ int run_viewer(World& world) {
             }
         }
 
-        if (keys.pressed('1')) cam_pos = {2495.0f, -1685.0f, 40.0f};
-        if (keys.pressed('2')) cam_pos = {1682.0f, -2287.0f, 45.0f};
-        if (keys.pressed('3')) cam_pos = {-2026.0f, 156.0f, 60.0f};
-        if (keys.pressed('4')) cam_pos = {2027.0f, 1007.0f, 45.0f};
-        if (keys.pressed('5')) cam_pos = {-2321.0f, -1637.0f, 520.0f};
-        if (keys.pressed('6')) cam_pos = {1415.0f, -805.0f, 120.0f};
+        auto teleport_to = [&](Vec3 target) {
+            cam_pos = target;
+            if (walking_mode) {
+                walker.feet = target;
+                if (auto g = phys.ground(world, target, 100.0f)) {
+                    walker.feet.z = *g;
+                }
+            }
+        };
+
+        if (keys.pressed('1')) teleport_to({2495.0f, -1685.0f, 40.0f});
+        if (keys.pressed('2')) teleport_to({1682.0f, -2287.0f, 45.0f});
+        if (keys.pressed('3')) teleport_to({-2026.0f, 156.0f, 60.0f});
+        if (keys.pressed('4')) teleport_to({2027.0f, 1007.0f, 45.0f});
+        if (keys.pressed('5')) teleport_to({-2321.0f, -1637.0f, 520.0f});
+        if (keys.pressed('6')) teleport_to({1415.0f, -805.0f, 120.0f});
+
+        if (keys.pressed('V')) {
+            walking_mode = !walking_mode;
+            if (walking_mode) {
+                walker.feet = cam_pos;
+                walker.vz = 0.0f;
+                if (auto g = phys.ground(world, cam_pos, 100.0f)) {
+                    walker.feet.z = *g;
+                }
+            }
+        }
 
         if (keys.pressed(VK_OEM_4)) streamer.hour = (streamer.hour + 23) % 24;
         if (keys.pressed(VK_OEM_6)) streamer.hour = (streamer.hour + 1) % 24;
@@ -202,34 +237,62 @@ int run_viewer(World& world) {
         Vec3 fwd, right, up;
         view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 
-        float move_speed = 35.0f * dt;
-        if (is_key_down(VK_SHIFT)) move_speed *= 3.5f;
+        if (walking_mode) {
+            Vec2 fwd2{std::sin(cam_yaw), std::cos(cam_yaw)};
+            Vec2 right2{fwd2.y, -fwd2.x};
+            float speed = is_key_down(VK_SHIFT) ? 9.0f : 4.5f;
 
-        if (is_key_down('W')) {
-            cam_pos.x += fwd.x * move_speed;
-            cam_pos.y += fwd.y * move_speed;
-            cam_pos.z += fwd.z * move_speed;
-        }
-        if (is_key_down('S')) {
-            cam_pos.x -= fwd.x * move_speed;
-            cam_pos.y -= fwd.y * move_speed;
-            cam_pos.z -= fwd.z * move_speed;
-        }
-        if (is_key_down('A')) {
-            cam_pos.x -= right.x * move_speed;
-            cam_pos.y -= right.y * move_speed;
-            cam_pos.z -= right.z * move_speed;
-        }
-        if (is_key_down('D')) {
-            cam_pos.x += right.x * move_speed;
-            cam_pos.y += right.y * move_speed;
-            cam_pos.z += right.z * move_speed;
-        }
-        if (is_key_down(VK_SPACE)) {
-            cam_pos.z += move_speed;
-        }
-        if (is_key_down('C') || is_key_down('Q')) {
-            cam_pos.z -= move_speed;
+            Vec2 wish{0.0f, 0.0f};
+            if (is_key_down('W')) { wish.x += fwd2.x * speed; wish.y += fwd2.y * speed; }
+            if (is_key_down('S')) { wish.x -= fwd2.x * speed; wish.y -= fwd2.y * speed; }
+            if (is_key_down('A')) { wish.x -= right2.x * speed; wish.y -= right2.y * speed; }
+            if (is_key_down('D')) { wish.x += right2.x * speed; wish.y += right2.y * speed; }
+
+            bool jump = keys.pressed(VK_SPACE);
+            walker.crouched = is_key_down('C');
+            walker.step(phys, world, wish, jump, dt);
+
+            Vec3 pivot{walker.feet.x, walker.feet.y, walker.feet.z + (walker.crouched ? 1.0f : 1.6f)};
+            float wanted_dist = 3.5f;
+            Vec3 cam_dir{-fwd.x, -fwd.y, -fwd.z};
+            float actual_dist = phys.camera_distance(world, pivot, cam_dir, wanted_dist);
+            cam_pos = {
+                pivot.x + cam_dir.x * actual_dist,
+                pivot.y + cam_dir.y * actual_dist,
+                pivot.z + cam_dir.z * actual_dist
+            };
+            view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
+        } else {
+            float move_speed = 35.0f * dt;
+            if (is_key_down(VK_SHIFT)) move_speed *= 3.5f;
+
+            if (is_key_down('W')) {
+                cam_pos.x += fwd.x * move_speed;
+                cam_pos.y += fwd.y * move_speed;
+                cam_pos.z += fwd.z * move_speed;
+            }
+            if (is_key_down('S')) {
+                cam_pos.x -= fwd.x * move_speed;
+                cam_pos.y -= fwd.y * move_speed;
+                cam_pos.z -= fwd.z * move_speed;
+            }
+            if (is_key_down('A')) {
+                cam_pos.x -= right.x * move_speed;
+                cam_pos.y -= right.y * move_speed;
+                cam_pos.z -= right.z * move_speed;
+            }
+            if (is_key_down('D')) {
+                cam_pos.x += right.x * move_speed;
+                cam_pos.y += right.y * move_speed;
+                cam_pos.z += right.z * move_speed;
+            }
+            if (is_key_down(VK_SPACE)) {
+                cam_pos.z += move_speed;
+            }
+            if (is_key_down('C') || is_key_down('Q')) {
+                cam_pos.z -= move_speed;
+            }
+            view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
         }
 
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));
@@ -259,16 +322,24 @@ int run_viewer(World& world) {
             frame_count = 0;
             fps_timer = 0.0f;
 
-            wchar_t title_buf[256];
+            Vec3 query_pt = walking_mode ? Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.0f} : cam_pos;
+            auto g_hit = phys.ground_contact(world, query_pt, 50.0f);
+            const char* mat_name = g_hit ? surface_name(g_hit->material) : "AIR";
+            float ground_z = g_hit ? g_hit->height : 0.0f;
+
+            wchar_t title_buf[320];
             swprintf_s(
                 title_buf,
-                L"sa-cpp | %.0f FPS | Pos: %.0f %.0f %.0f | Time: %02d:00 | Drawn: %zu | Loaded: %zu models (%zu tex) | Dist: x%.2f",
+                L"sa-cpp [%s] | %.0f FPS | Mat: %hs (G: %.1fm) | Pos: %.0f %.0f %.0f | Drawn: %zu | Models: %zu | Dist: x%.2f",
+                walking_mode ? L"WALK" : L"FLY",
                 current_fps,
-                cam_pos.x, cam_pos.y, cam_pos.z,
-                streamer.hour,
+                mat_name,
+                ground_z,
+                walking_mode ? walker.feet.x : cam_pos.x,
+                walking_mode ? walker.feet.y : cam_pos.y,
+                walking_mode ? walker.feet.z : cam_pos.z,
                 draws.size(),
                 streamer.loaded,
-                streamer.textures,
                 streamer.dist_scale
             );
             SetWindowTextW(hwnd, title_buf);

@@ -5,5 +5,5 @@ build/
 *.obj
 *.rar
 .vs/
-
-PRD/
+PRD/*.rar
+!PRD/*.md

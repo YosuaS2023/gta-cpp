@@ -22,6 +22,12 @@ struct WorldInstance {
 
 class World {
 public:
+    World() = default;
+    World(World&&) noexcept = default;
+    World& operator=(World&&) noexcept = default;
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+
     std::filesystem::path root;
     std::vector<ImgArchive> imgs;
     std::vector<ObjDef> defs;

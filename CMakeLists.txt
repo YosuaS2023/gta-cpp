@@ -20,6 +20,9 @@ add_library(sa_core STATIC
     src/txd.cpp
     src/img.cpp
     src/dat.cpp
+    src/col.cpp
+    src/surface.cpp
+    src/phys.cpp
     src/world.cpp
     src/gl.cpp
     src/stream.cpp

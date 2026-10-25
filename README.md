@@ -1,5 +1,7 @@
 # sa-cpp: GTA San Andreas C++ Rewrite & Engine Core
 
+High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San Andreas game engine core. Designed with zero third-party dependencies (strictly C++20 standard library, Windows Win32 API, and native OpenGL 1.1).
+
 ## Ported Components
 
 | Module | Files | Rust Source | Description |
@@ -9,21 +11,45 @@
 | **Texture Dictionary (TXD)** | `include/sa/txd.hpp`, `src/txd.cpp` | `txd.rs` | D3D8/D3D9 raster decoder with DXT1/3/5 decompression, paletted 4/8-bit, 16-bit, and 32-bit RGBA decoding |
 | **IMG Archives** | `include/sa/img.hpp`, `src/img.cpp` | `img.rs` | High-speed reader for `gta3.img` (IMG VER2 & VER1), entry lookups, and fast streaming |
 | **Data & Map Placements** | `include/sa/dat.hpp`, `src/dat.cpp` | `dat.rs` | `gta.dat` parser, Item Definitions (`.ide` objs/tobj/txdp), Item Placements (`.ipl` text and binary `bnry`) |
+| **Collision Archives (COL)** | `include/sa/col.hpp`, `src/col.cpp` | `col.rs` | Binary parser for COLL, COL2, COL3, and COL4 archives with spheres, boxes, and triangle collision meshes |
+| **Surfaces & Adhesion** | `include/sa/surface.hpp`, `src/surface.cpp` | `surface.rs` | `surface.dat` / `surfinfo.dat` tyre adhesion tables, off-road grip multipliers, and audio footstep banks |
+| **Collision & Ground Physics** | `include/sa/phys.hpp`, `src/phys.cpp` | `phys.rs` | 2D spatial grid acceleration, Ericson triangle narrow-phase, ground raycasting, sphere push-out, and on-foot Walker capsule |
 | **Path Resolver** | `include/sa/game_paths.hpp`, `src/game_paths.cpp` | `world.rs` | Cross-platform case-insensitive asset resolver and GTA SA directory locator |
 | **World Database** | `include/sa/world.hpp`, `src/world.cpp` | `world.rs` | Aggregates all IDE definitions and IPL placements with LOD hierarchy links |
 | **OpenGL Renderer** | `include/sa/gl.hpp`, `src/gl.cpp` | `gl.rs` | Hardware texture uploading with auto-generated mipmaps, display list compiling, sky gradient, fog, and depth rendering |
 | **Dynamic Streamer** | `include/sa/stream.hpp`, `src/stream.cpp` | `stream.rs` | Camera view frustum culling, distance checks, LOD group swapping, and budget-limited model streaming |
-| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, free-fly camera, time of day controls, and landmark teleports |
+| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly & Walking mode, ground collision, time of day controls, and landmark teleports |
+
+## Controls
+
+| Key | Action |
+| :--- | :--- |
+| **W / A / S / D** | Move camera / character |
+| **V** | Toggle between **Free-Fly Mode** and **Walking Mode** (snaps to terrain) |
+| **Space** | Up in Fly mode / Jump in Walk mode |
+| **C** | Down in Fly mode / Crouch in Walk mode |
+| **Shift** | Fast sprint / fast fly |
+| **Mouse** | Look around (first-person in Fly, orbit third-person in Walk) |
+| **Tab** | Toggle mouse cursor lock |
+| **1 - 6** | Teleport to iconic landmarks (Grove St, LS Airport, San Fierro, LV Strip, Mt Chiliad, Vinewood) |
+| **[ / ]** | Adjust Time of Day (Hour - / +) |
+| **- / =** | Adjust LOD draw distance scaling |
 
 ## Build & Run
 
 Requirements:
 
 - CMake 3.20 or newer
-- C++20 compiler (Visual Studio MSVC or GCC)
-
-Example build:
+- C++20 compiler (Visual Studio 2022/2025 MSVC or GCC)
 
 ```bash
+# Configure and build
 cmake -S . -B build
-cmake --build build
+cmake --build build --config Release
+
+# Run test suite
+.\build\Release\sa-tests.exe
+
+# Run interactive 3D map viewer
+.\build\Release\sa-cpp.exe "C:\GTA SA\Polos - Copy"
+```

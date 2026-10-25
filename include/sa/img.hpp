@@ -18,6 +18,12 @@ struct ImgEntry {
 
 class ImgArchive {
 public:
+    ImgArchive() = default;
+    ImgArchive(ImgArchive&&) noexcept = default;
+    ImgArchive& operator=(ImgArchive&&) noexcept = default;
+    ImgArchive(const ImgArchive&) = delete;
+    ImgArchive& operator=(const ImgArchive&) = delete;
+
     static std::optional<ImgArchive> open(const std::filesystem::path& path);
 
     bool has(std::string_view name) const;
