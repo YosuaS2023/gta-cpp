@@ -18,8 +18,8 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Ped & Skinning (HAnim)** | `include/sa/ped.hpp`, `src/ped.cpp` | `ped.rs` | RenderWare HAnim (0x11E) skeleton hierarchies, Skin PLG (0x116), matrix inversion, and Linear Blend Skinning (LBS) |
 | **CJ Player Character** | `include/sa/cj.hpp`, `src/cj.cpp` | `cj.rs` | Clothing atlas overlay (`vest`, `head`, `hands`, `jeans`, `sneaker`), locomotion state machine, and animated 3D rendering |
 | **Vehicle Data & Handling** | `include/sa/vehdata.hpp`, `src/vehdata.cpp` | `vehdata.rs` | `vehicles.ide`, `handling.cfg` (with stock RCRAIDER float 14 repair), `carcols.dat` (with typo repair), and palette color swaps |
-| **4-Wheel Suspension** | `include/sa/suspension.hpp`, `src/suspension.cpp` | `suspension.rs` | Dynamic multi-link spring simulation, sequential damping, anti-reversal guards, and pitch/roll torque integration |
-| **Vehicle Engine & Physics** | `include/sa/car.hpp`, `src/car.cpp` | `car.rs` | Vehicle DFF parsing, wheel dummy transforms, bumper collisions, arcade acceleration, braking, lateral grip, and VehicleManager |
+| **4-Wheel Suspension** | `include/sa/suspension.hpp`, `src/suspension.cpp` | `suspension.rs`, `suspension_lines.rs` | Authentic multi-link suspension lines, static road height, planar compression, spring-damper heave, and pitch/roll equilibrium |
+| **Vehicle Engine & Physics** | `include/sa/car.hpp`, `src/car.cpp` | `car.rs` | Authentic 4-wheel slip physics, substepping, transmission gearing, dynamic tire states (Normal, Spinning, Skidding, Fixed), wheel animation & offset rendering |
 | **Path Resolver** | `include/sa/game_paths.hpp`, `src/game_paths.cpp` | `world.rs` | Cross-platform case-insensitive asset resolver and GTA SA directory locator |
 | **World Database** | `include/sa/world.hpp`, `src/world.cpp` | `world.rs` | Aggregates all IDE definitions and IPL placements with LOD hierarchy links |
 | **OpenGL Renderer** | `include/sa/gl.hpp`, `src/gl.cpp` | `gl.rs` | Hardware texture uploading with auto-generated mipmaps, display list compiling, sky gradient, fog, and depth rendering |

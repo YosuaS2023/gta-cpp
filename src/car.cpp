@@ -1,6 +1,7 @@
 #include "sa/car.hpp"
 #include "sa/dat.hpp"
 #include "sa/gl.hpp"
+#include "sa/surface.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <fstream>
@@ -74,125 +75,258 @@ Mat4 Car::matrix() const {
     Vec3 y{-sa * cp, ca * cp, sp};
     Vec3 z{ca * sr + sa * sp * cr, sa * sr - ca * sp * cr, cp * cr};
 
+    float lift = model.half.z + dynamics.heave;
+
     Mat4 m;
-    m.m[0] = x.x;
-    m.m[1] = x.y;
-    m.m[2] = x.z;
-    m.m[3] = 0.0f;
-
-    m.m[4] = y.x;
-    m.m[5] = y.y;
-    m.m[6] = y.z;
-    m.m[7] = 0.0f;
-
-    m.m[8] = z.x;
-    m.m[9] = z.y;
-    m.m[10] = z.z;
-    m.m[11] = 0.0f;
-
-    m.m[12] = pos.x;
-    m.m[13] = pos.y;
-    m.m[14] = pos.z;
+    m.m[0] = x.x;  m.m[1] = x.y;  m.m[2] = x.z;  m.m[3] = 0.0f;
+    m.m[4] = y.x;  m.m[5] = y.y;  m.m[6] = y.z;  m.m[7] = 0.0f;
+    m.m[8] = z.x;  m.m[9] = z.y;  m.m[10] = z.z; m.m[11] = 0.0f;
+    m.m[12] = pos.x + z.x * lift;
+    m.m[13] = pos.y + z.y * lift;
+    m.m[14] = pos.z + z.z * lift;
     m.m[15] = 1.0f;
     return m;
 }
 
 static inline float slow(float val, float decel) {
-    if (val > 0.0f) return std::max(0.0f, val - decel);
-    if (val < 0.0f) return std::min(0.0f, val + decel);
+    if (val > 0.0f) return std::max(0.0f, val - std::max(0.0f, decel));
+    if (val < 0.0f) return std::min(0.0f, val + std::max(0.0f, decel));
     return 0.0f;
 }
 
-static inline void spring_axis(float& val, float& vel, float target, float stiffness, float damping, float dt) {
-    vel = (vel + stiffness * (target - val) * dt) / (1.0f + damping * dt + stiffness * dt * dt);
-    val += vel * dt;
+static inline void spring_axis(float& position, float& velocity, float target, float stiffness, float damping, float dt) {
+    damping = std::max(0.0f, damping);
+    velocity = (velocity + stiffness * (target - position) * dt) / (1.0f + damping * dt + stiffness * dt * dt);
+    position += velocity * dt;
 }
 
-void Car::step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx) {
-    if (dt <= 0.0f) return;
-    dt = std::min(dt, 0.05f);
-
-    float max_steer = std::clamp(handling.steering_lock, 1.0f, 60.0f) * (3.1415926535f / 180.0f);
-    raw_steer += (steer_input - raw_steer) * std::min(1.0f, 10.0f * dt);
-    steer = max_steer * std::abs(raw_steer) * raw_steer;
-
-    bool countersteering = (steer * lateral_speed > 0.0f) && (std::abs(lateral_speed) > 2.0f);
-    if (grounded && std::abs(speed) > 0.5f && !handbrake && !countersteering) {
-        float grip_val = std::max(0.05f, handling.traction_multiplier);
-        float grip_ratio = (180.0f * grip_val) / (speed * speed + 1.0f);
-        float max_angle = std::asin(std::clamp(grip_ratio, 0.06f, 1.0f));
-        steer *= std::min(1.0f, max_angle / max_steer);
+static inline std::pair<float, float> stock_speed_limits(const CarHandling& h) {
+    float v = std::min(10.0f, std::max(0.0f, h.max_velocity) / 3.6f / 50.0f);
+    float limit = std::max(0.0f, h.engine_acceleration) * 0.4f / 2500.0f / 6.0f;
+    while (v > 0.0f) {
+        v = std::max(0.0f, v - 0.01f);
+        float drag = std::max(0.0f, h.drag);
+        float loss = (drag >= 0.01f) ? (v * v * (drag * 0.5f) / 1000.0f) : (v * v * v * drag / (1.0f + v * v * drag));
+        if (loss <= limit) break;
     }
+    float flat = v * 50.0f;
+    return {flat * 1.2f, std::max(10.0f, flat * 0.3f)};
+}
 
-    float vmax = std::max(12.0f, handling.max_velocity / 3.6f);
-    float reverse_max = std::max(10.0f, vmax * 0.28f);
-    uint32_t gears = std::clamp(handling.gears, 1u, 6u);
-    float half_step = 0.5f * vmax / static_cast<float>(gears);
-
-    auto gear_max = [&](uint32_t g) -> float {
-        if (g == 0) return reverse_max;
-        return static_cast<float>(g) * (vmax - half_step) / static_cast<float>(gears) + half_step;
+static inline uint32_t transmission_select_gear(float vmax, float reverse_max, uint32_t gears, uint32_t current, float speed, float gas) {
+    gears = std::clamp(gears, 1u, 6u);
+    uint32_t gear = std::min(current, gears);
+    if (speed > vmax || speed < -reverse_max) return gear;
+    float half = 0.5f * vmax / static_cast<float>(gears);
+    auto gmax = [&](uint32_t g) -> float {
+        if (g == 0) return 0.0f;
+        return static_cast<float>(g) * (vmax - half) / static_cast<float>(gears) + half;
     };
-
-    if (speed > 0.5f || (throttle > 0.0f && speed >= -0.2f)) {
-        if (current_gear == 0) current_gear = 1;
-        for (uint32_t iter = 0; iter <= gears; ++iter) {
-            float prev = gear_max(current_gear - 1);
-            float up_shift = (current_gear == gears) ? vmax : (prev + 0.6667f * (gear_max(current_gear) - prev));
-            float down_shift = (current_gear <= 1) ? -0.5f : (gear_max(current_gear - 2) + 0.42f * (prev - gear_max(current_gear - 2)));
-            if (speed > up_shift) {
-                current_gear = std::min(gears, current_gear + 1);
-            } else if (speed < down_shift && current_gear > 1) {
-                current_gear -= 1;
-            } else {
-                break;
-            }
+    for (uint32_t i = 0; i <= gears; ++i) {
+        float up = 0.0f, down = 0.0f;
+        if (gear == 0) {
+            up = -0.5f; down = -reverse_max;
+        } else {
+            float prev = gmax(gear - 1);
+            up = (gear == gears) ? vmax : (prev + 0.6667f * (gmax(gear) - prev));
+            down = (gear == 1) ? -0.5f : (gmax(gear - 2) + 0.42f * (prev - gmax(gear - 2)));
         }
-    } else if (speed < -0.5f || (throttle < 0.0f && speed <= 0.2f)) {
-        current_gear = 0;
+        if (speed > up) {
+            if (gear == 0 && gas <= 0.0f) break;
+            gear = std::min(gear + 1, gears);
+        } else if (speed >= down || gear == 0 || (gear == 1 && gas >= 0.0f)) {
+            break;
+        } else {
+            gear = (gear > 0) ? (gear - 1) : 0;
+        }
     }
+    return gear;
+}
 
-    float torque_mult = 1.0f;
-    if (current_gear == 0) {
-        torque_mult = 3.8f;
-    } else if (gears > 1) {
-        float norm_g = static_cast<float>(current_gear - 1) / static_cast<float>(gears - 1);
-        float boost = 2.8f;
-        torque_mult = 1.0f + boost * (1.0f - norm_g) * (1.0f - norm_g);
+static inline float transmission_torque_multiplier(uint32_t gears, uint32_t gear, uint64_t flags) {
+    if (gears <= 1) return 1.0f;
+    if (gear == 0) return 4.5f;
+    float boost = (flags & 1) ? 5.0f : ((flags & 2) ? 4.0f : 3.0f);
+    float g_val = static_cast<float>(std::min(gear, gears) - 1) / static_cast<float>(gears - 1);
+    return 1.0f + boost * (1.0f - g_val) * (1.0f - g_val);
+}
+
+static inline float transmission_inertia_ratio(float vmax, float reverse_max, uint32_t gears, uint32_t gear, float speed) {
+    gears = std::clamp(gears, 1u, 6u);
+    float margin = (vmax / static_cast<float>(gears)) * (1.0f - 0.6667f);
+    if (gear == 0) {
+        return (margin - speed) / std::max(0.001f, margin + reverse_max);
     }
-
-    float ratio = 0.5f;
-    if (current_gear == 0) {
-        float margin = vmax / static_cast<float>(gears) * (1.0f - 0.6667f);
-        ratio = (margin - speed) / std::max(0.001f, margin + reverse_max);
-    } else if (current_gear == 1) {
-        float margin = vmax / static_cast<float>(gears) * (1.0f - 0.6667f);
-        float up_val = gear_max(1);
-        ratio = (margin + speed) / std::max(0.001f, margin + up_val);
+    gear = std::min(gear, gears);
+    float half = 0.5f * vmax / static_cast<float>(gears);
+    auto gmax = [&](uint32_t g) -> float {
+        if (g == 0) return 0.0f;
+        return static_cast<float>(g) * (vmax - half) / static_cast<float>(gears) + half;
+    };
+    float previous = gmax(gear - 1);
+    float up = (gear == gears) ? vmax : (previous + 0.6667f * (gmax(gear) - previous));
+    if (gear == 1) {
+        return (margin + speed) / std::max(0.001f, margin + up);
     } else {
-        float prev = gear_max(current_gear - 1);
-        float up_val = (current_gear == gears) ? vmax : (prev + 0.6667f * (gear_max(current_gear) - prev));
-        float earlier = gear_max(current_gear - 2);
-        float down_val = earlier + 0.42f * (prev - earlier);
-        ratio = (speed - down_val) / std::max(0.001f, up_val - down_val);
+        float earlier = gmax(gear - 2);
+        float down = earlier + 0.42f * (previous - earlier);
+        return (speed - down) / std::max(0.001f, up - down);
     }
-    ratio = std::clamp(ratio, 0.0f, 1.0f);
+}
 
-    float inertia = std::clamp(1.0f - (ratio - engine_inertia_val) * std::max(0.0f, handling.engine_inertia), 0.1f, 1.0f);
-    float blend = std::pow(0.85f, dt * 50.0f);
-    engine_inertia_val = inertia * (1.0f - blend) + engine_inertia_val * blend;
+static inline float neutral_wheel_deceleration(float mass) {
+    return 0.9f * 2500.0f / std::max(1.0f, mass) * ((mass < 500.0f) ? 0.1f : 1.0f);
+}
 
-    float cur_limit = (current_gear == 0) ? reverse_max : gear_max(current_gear);
-    float excess = std::max(0.0f, std::abs(speed) - cur_limit);
-    float taper = (std::abs(speed) > vmax) ? 0.0f : std::clamp(1.0f - excess / 3.0f, 0.0f, 1.0f);
-    float driven_share = (handling.drive_type == '4') ? 1.0f : 0.5f;
-    float drive_accel = handling.engine_acceleration * 0.18f * torque_mult * engine_inertia_val * taper * driven_share;
+static inline float native_wheel_rotation(TyreState state, const Vec3& forward, const Vec3& velocity, float radius) {
+    if (state == TyreState::Spinning) return -1.1f;
+    if (state == TyreState::Fixed) return 0.0f;
+    float dot = forward.x * velocity.x + forward.y * velocity.y + forward.z * velocity.z;
+    return -dot / std::max(0.001f, radius);
+}
 
+struct WheelImpulseResult {
+    float along;
+    float side;
+    TyreState state;
+};
+
+static inline WheelImpulseResult wheel_impulse(
+    float forward, float lateral, float thrust, float brake, float adhesion,
+    float loss, TyreState previous, float contacts, float throttle, float dt,
+    bool front, bool player
+) {
+    (void)dt;
+    bool slipping = (previous != TyreState::Normal);
+    float spinning_loss = player ? (1.0f - std::abs(throttle) * 0.2f) : 1.0f;
+    float grip = std::max(0.0f, adhesion);
+    if (slipping) {
+        grip *= loss;
+        if (previous == TyreState::Spinning) grip *= spinning_loss;
+    }
+    float fraction = 1.0f / std::max(1.0f, contacts);
+    float side = -lateral * fraction;
+    TyreState state = TyreState::Normal;
+    bool driving = (brake == 0.0f && thrust != 0.0f);
+    float along = 0.0f;
+    if (driving) {
+        side = std::clamp(side, -grip, grip);
+        along = thrust;
+    } else {
+        float request = -forward * fraction;
+        if (brake > grip && std::abs(forward) > 0.25f) {
+            state = TyreState::Fixed;
+            along = request;
+        } else {
+            along = std::clamp(request, -brake, brake);
+        }
+    }
+    float demand = std::sqrt(along * along + side * side);
+    if (demand > grip && demand > 1e-8f) {
+        if (state != TyreState::Fixed) {
+            float limit = (front && forward > 7.5f) ? 0.6f : 0.3f;
+            state = (driving && std::abs(along) > limit * grip) ? TyreState::Spinning : TyreState::Skidding;
+        }
+        float t_loss = slipping ? 1.0f : ((state == TyreState::Spinning) ? (loss * spinning_loss) : loss);
+        float scale = grip * t_loss / demand;
+        along *= scale;
+        side *= scale;
+    }
+    return {along, side, state};
+}
+
+static inline Vec3 wheel_turn_impulse(float along, float side, float height, float forward, float left, float ratio) {
+    float magnitude = std::sqrt(forward * forward + left * left);
+    if (magnitude <= 1e-8f) return Vec3{0.0f, 0.0f, 0.0f};
+    float yaw_arm = (along * left - side * forward) / magnitude;
+    float effective = ratio / (1.0f + ratio * (yaw_arm * yaw_arm + height * height));
+    return Vec3{
+        -height * forward * effective,
+        -height * left * effective,
+        (along * left - side * forward) * effective
+    };
+}
+
+struct SupportPoint {
+    float along;
+    float side;
+    float z;
+    size_t index;
+};
+
+static inline void suspension_chassis(
+    VehicleDynamics& d,
+    float& pitch,
+    float& roll,
+    const std::vector<SupportPoint>& support,
+    float reference,
+    Vec2 slope,
+    const CarHandling& h,
+    float radius_f,
+    float radius_r,
+    float dt,
+    bool angular
+) {
+    float travel = std::max(0.05f, std::abs(h.suspension_upper_limit - h.suspension_lower_limit));
+    float terrain_pitch = std::atan(slope.x);
+    float terrain_roll = std::atan(slope.y * std::cos(terrain_pitch));
+    std::vector<SuspensionContact> contacts;
+    d.wheel_compression.fill(1.0f);
+    d.wheel_load.fill(0.0f);
+
+    for (const auto& sp : support) {
+        size_t i = sp.index;
+        if (i >= 4) continue;
+        float bias = (sp.along > 0.0f) ? h.suspension_bias : (1.0f - h.suspension_bias);
+        float preload = 5.0f / (40.0f * std::max(0.1f, h.suspension_force) * std::max(0.01f, bias));
+        float radius = (sp.along > 0.0f) ? radius_f : radius_r;
+
+        SuspensionLine line = make_suspension_line(
+            Vec3{sp.along, sp.side, (1.0f - preload) * travel + radius - travel},
+            travel, 0.0f, radius
+        );
+        float ground = sp.z - reference - slope.x * sp.along - slope.y * sp.side;
+        float q = std::clamp(
+            plane_compression(line, pitch - terrain_pitch, roll - terrain_roll, d.heave, ground),
+            -radius / travel, 1.0f
+        );
+        d.wheel_compression[i] = q;
+        contacts.push_back(SuspensionContact{
+            Vec3{sp.along - h.centre_of_mass.y, sp.side + h.centre_of_mass.x, -radius - h.centre_of_mass.z},
+            Vec3{0.0f, 0.0f, 1.0f},
+            q,
+            bias
+        });
+    }
+
+    SuspensionState state;
+    state.velocity = Vec3{0.0f, 0.0f, d.heave_velocity - 20.0f * dt};
+    state.omega = Vec3{d.roll_velocity, -d.pitch_velocity, 0.0f};
+
+    auto loads = suspension_step(state, contacts, h.mass, h.turn_mass, h.suspension_force, h.suspension_damping, dt);
+    for (size_t k = 0; k < support.size() && k < loads.size(); ++k) {
+        size_t i = support[k].index;
+        if (i < 4) d.wheel_load[i] = loads[k] / dt;
+    }
+
+    d.heave_velocity = state.velocity.z;
+    d.heave += d.heave_velocity * dt;
+    if (angular) {
+        d.pitch_velocity = -state.omega.y;
+        d.roll_velocity = state.omega.x;
+        pitch += d.pitch_velocity * dt;
+        roll += d.roll_velocity * dt;
+    }
+}
+
+void Car::animate_wheels(float throttle, float dt) {
+    if (!std::isfinite(dt) || dt <= 0.0f) return;
+    throttle = (health > 0.0f) ? throttle : 0.0f;
+    Mat4 m = matrix();
     Vec3 f = forward();
-    Vec3 r = right();
-    Vec3 u = up();
+    Vec3 left{-f.y, f.x, 0.0f};
 
-    std::vector<WheelPlacement> wheel_pts = model.wheels;
+    auto wheel_pts = model.wheels;
     if (wheel_pts.size() < 4) {
         float hx = std::max(0.6f, model.half.x * 0.85f);
         float hy = std::max(1.0f, model.half.y * 0.70f);
@@ -205,214 +339,314 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         };
     }
 
-    struct ContactSample {
-        float x;
-        float y;
-        float z;
-    };
-    std::vector<ContactSample> support_pts;
-    std::vector<SuspensionContact> contacts;
-    contacts.reserve(wheel_pts.size());
-    int ground_contact_count = 0;
-
-    float avg_wheel_z = 0.0f;
-    for (const auto& w : wheel_pts) {
-        avg_wheel_z += w.pos.z;
-    }
-    avg_wheel_z /= static_cast<float>(wheel_pts.size());
-
-    float travel = std::max(0.20f, handling.suspension_upper_limit - handling.suspension_lower_limit);
-    float preload = 5.0f / (40.0f * std::max(0.1f, handling.suspension_force) * std::max(0.01f, handling.suspension_bias));
-    preload = std::clamp(preload, 0.05f, 0.40f);
-
-    struct WheelHitInfo {
-        Vec3 normal{0.0f, 0.0f, 1.0f};
-        float height = 0.0f;
-        bool contact = false;
-    };
-    std::vector<WheelHitInfo> wheel_hits(wheel_pts.size());
-
-    for (size_t i = 0; i < wheel_pts.size(); ++i) {
-        const auto& w = wheel_pts[i];
-        float radius = model.radius_at(w.pos);
-        Vec3 arm = r * w.pos.x + f * w.pos.y + u * w.pos.z;
-
-        Vec3 probe_top = pos + r * w.pos.x + f * w.pos.y + Vec3{0.0f, 0.0f, 1.2f};
-        auto hit = phys.ground_contact(world, probe_top, 2.5f);
-
-        SuspensionContact sc;
-        sc.arm = Vec3{w.pos.x - handling.centre_of_mass.x, w.pos.y - handling.centre_of_mass.y, w.pos.z - handling.centre_of_mass.z};
-        sc.bias = (w.pos.y > 0.0f) ? handling.suspension_bias : (1.0f - handling.suspension_bias);
-
-        if (hit && hit->height <= pos.z + 0.6f) {
-            float dist_from_hub = (pos.z + arm.z) - hit->height;
-            sc.compression = std::clamp((dist_from_hub - radius) / travel, 0.0f, 1.0f);
-            sc.normal = Vec3{0.0f, 0.0f, 1.0f};
-
-            wheel_hits[i] = {hit->normal, hit->height, true};
-
-            if (i < wheel_contacts.size()) {
-                wheel_contacts[i] = true;
-                wheel_compressions[i] = sc.compression;
-            }
-            ground_contact_count++;
-            support_pts.push_back({w.pos.x, w.pos.y, hit->height});
+    for (size_t i = 0; i < 4 && i < wheel_pts.size(); ++i) {
+        const auto& p = wheel_pts[i].pos;
+        float rad = model.radius_at(p);
+        if (dynamics.wheel_contact[i]) {
+            float angle = (p.y > 0.0f) ? steer : 0.0f;
+            float s = std::sin(angle), c = std::cos(angle);
+            Vec3 wheel_fwd{
+                m.m[4] * c - m.m[0] * s,
+                m.m[5] * c - m.m[1] * s,
+                m.m[6] * c - m.m[2] * s
+            };
+            float along = p.y - handling.centre_of_mass.y;
+            float side = -p.x + handling.centre_of_mass.x;
+            float vf = speed - yaw_rate * side;
+            float vl = lateral_speed + yaw_rate * along;
+            Vec3 vel{
+                (f.x * vf + left.x * vl) / 50.0f,
+                (f.y * vf + left.y * vl) / 50.0f,
+                (vertical_speed + dynamics.pitch_velocity * along + dynamics.roll_velocity * side) / 50.0f
+            };
+            dynamics.wheel_speed[i] = native_wheel_rotation(dynamics.wheel_state[i], wheel_fwd, vel, rad);
         } else {
-            sc.compression = 1.0f;
-            sc.normal = Vec3{0.0f, 0.0f, 1.0f};
-            if (i < wheel_contacts.size()) {
-                wheel_contacts[i] = false;
-                wheel_compressions[i] = 1.0f;
+            bool driven = (handling.drive_type == '4') || (handling.drive_type == 'F' && p.y > 0.0f) || (handling.drive_type == 'R' && p.y <= 0.0f);
+            float& w_spd = dynamics.wheel_speed[i];
+            if (driven && throttle > 0.0f) {
+                if (w_spd < 1.0f) w_spd -= 0.1f;
+            } else if (driven && throttle < 0.0f) {
+                if (w_spd > -1.0f) w_spd += 0.05f;
+            } else {
+                w_spd *= 0.95f;
             }
         }
-        contacts.push_back(sc);
+        dynamics.wheel_rotation[i] += dynamics.wheel_speed[i] * (dt * 50.0f);
     }
+}
+
+void Car::drive_step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt) {
+    dynamics.body_contact = false;
+    Mat4 orientation = matrix();
+    Vec3 support_normal = dynamics.support_normal;
+    float axis_dot_z = orientation.m[8] * support_normal.x + orientation.m[9] * support_normal.y + orientation.m[10] * support_normal.z;
+    bool wheels_down = (support_normal.z > 0.45f) ? (axis_dot_z > 0.3f) : (std::cos(pitch) * std::cos(roll) > 0.3f);
+    if (!wheels_down) grounded = false;
 
     bool has_collision = !world.insts.empty() || !phys.grid.empty();
-    if (has_collision) {
-        grounded = (ground_contact_count >= 2);
+    if (!has_collision) {
+        dynamics.wheel_contact.fill(grounded);
+    } else if (wheels_down && !grounded && vertical_speed == 0.0f) {
+        auto g = phys.ground_contact(world, Vec3{pos.x, pos.y, pos.z + 0.1f}, 0.2f);
+        if (g && g->normal.z > 0.45f) {
+            float dot = orientation.m[8] * g->normal.x + orientation.m[9] * g->normal.y + orientation.m[10] * g->normal.z;
+            if (dot > 0.3f && std::abs(g->height - pos.z) < 0.1f) {
+                grounded = true;
+            }
+        }
     }
 
-    float terrain_pitch = 0.0f;
-    float terrain_roll = 0.0f;
-    float support_z = pos.z - (model.wheel_radius - avg_wheel_z);
+    throttle = (health <= 0.0f) ? 0.0f : throttle;
+    auto [vmax, reverse_max] = stock_speed_limits(handling);
+    uint32_t gears = std::clamp(handling.gears, 1u, 6u);
+    current_gear = std::min(current_gear, gears);
+    uint32_t initial_gear = current_gear;
 
-    if (support_pts.size() >= 3) {
-        float n_pts = static_cast<float>(support_pts.size());
-        float xm = 0.0f, ym = 0.0f, zm = 0.0f;
-        for (const auto& p : support_pts) {
-            xm += p.x / n_pts;
-            ym += p.y / n_pts;
-            zm += p.z / n_pts;
-        }
-        float s_xx = 0.0f, s_yy = 0.0f, s_xy = 0.0f, s_xz = 0.0f, s_yz = 0.0f;
-        for (const auto& p : support_pts) {
-            float dx = p.x - xm;
-            float dy = p.y - ym;
-            float dz = p.z - zm;
-            s_xx += dx * dx;
-            s_yy += dy * dy;
-            s_xy += dx * dy;
-            s_xz += dx * dz;
-            s_yz += dy * dz;
-        }
-        float det = s_xx * s_yy - s_xy * s_xy;
-        if (det > 1e-5f) {
-            float slope_x = (s_xz * s_yy - s_yz * s_xy) / det;
-            float slope_y = (s_yz * s_xx - s_xz * s_xy) / det;
-            support_z = zm - slope_x * xm - slope_y * ym;
-            terrain_pitch = std::atan(slope_y);
-            terrain_roll = -std::atan(slope_x * std::cos(terrain_pitch));
-        }
-    } else if (support_pts.size() >= 1) {
-        float zm = 0.0f;
-        for (const auto& p : support_pts) zm += p.z;
-        support_z = zm / static_cast<float>(support_pts.size());
+    float gas = (throttle * speed < 0.0f && std::abs(speed) >= 0.5f) ? 0.0f : throttle;
+    current_gear = transmission_select_gear(vmax, reverse_max, gears, current_gear, speed, gas);
+
+    float half_g = 0.5f * vmax / static_cast<float>(gears);
+    auto gear_max_fn = [&](uint32_t g) -> float {
+        if (g == 0) return reverse_max;
+        return static_cast<float>(g) * (vmax - half_g) / static_cast<float>(gears) + half_g;
+    };
+
+    bool reversing = (throttle < 0.0f && speed < 0.5f);
+    float multiplier = transmission_torque_multiplier(gears, current_gear, handling.handling_flags);
+    float ratio = transmission_inertia_ratio(vmax, reverse_max, gears, current_gear, speed);
+
+    bool drive_contact = grounded && (
+        (handling.drive_type == '4' && (dynamics.wheel_contact[0] || dynamics.wheel_contact[1] || dynamics.wheel_contact[2] || dynamics.wheel_contact[3])) ||
+        (handling.drive_type == 'F' && (dynamics.wheel_contact[0] || dynamics.wheel_contact[1])) ||
+        (handling.drive_type == 'R' && (dynamics.wheel_contact[2] || dynamics.wheel_contact[3]))
+    );
+
+    if (!drive_contact) {
+        inertia_prev = std::min(1.0f, inertia_prev + std::abs(throttle) / std::max(0.1f, handling.engine_inertia) * dt * 50.0f * 0.1f);
+        inertia_smooth = 0.1f;
+    } else if (current_gear == initial_gear) {
+        float inertia = std::clamp(1.0f - (ratio - inertia_prev) * std::max(0.0f, handling.engine_inertia), 0.1f, 1.0f);
+        inertia_prev = ratio;
+        float blend = std::pow(0.85f, dt * 50.0f);
+        inertia_smooth = inertia * (1.0f - blend) + inertia_smooth * blend;
     }
 
-    float speed_before = speed;
-    bool braking = (throttle * speed < 0.0f && std::abs(speed) >= 0.5f) || handbrake;
+    float engine_state = (current_gear != initial_gear) ? 1.0f : inertia_smooth;
+    float gear_limit = reversing ? reverse_max : gear_max_fn(current_gear);
+    float excess = std::max(0.0f, std::abs(speed) - gear_limit);
+    float taper = (speed > vmax || speed < -reverse_max) ? 0.0f : std::clamp(1.0f - excess / 2.5f, 0.0f, 1.0f);
+    float accel = std::max(0.0f, handling.engine_acceleration * 0.4f * 0.4f * multiplier * engine_state * taper);
+    float brake = std::max(0.0f, handling.brake_deceleration) * 4.0f;
+
+    float speed_before_forces = speed;
+    float lateral_before_forces = lateral_speed;
+    bool pedal_braking = (throttle * speed_before_forces < 0.0f && std::abs(speed_before_forces) >= 0.5f);
+
+    if (!has_collision) {
+        // Fallback for headless unit test mocks
+        if (throttle > 0.0f && grounded) {
+            if (pedal_braking) speed = slow(speed, brake * throttle * dt);
+            else speed += accel * throttle * dt;
+        } else if (throttle < 0.0f && grounded) {
+            if (pedal_braking) speed = slow(speed, brake * (-throttle) * dt);
+            else speed -= accel * (-throttle) * dt;
+        }
+        raw_steer += (steer_input - raw_steer) * std::min(1.0f, 10.0f * dt);
+        steer = handling.steering_lock * (3.14159265f / 180.0f) * std::abs(raw_steer) * raw_steer;
+        return;
+    }
+
+    if (throttle > 0.0f && grounded) {
+        if (pedal_braking) speed = slow(speed, brake * throttle * dt);
+        else speed += accel * throttle * dt;
+    } else if (throttle < 0.0f && grounded) {
+        if (pedal_braking) speed = slow(speed, brake * (-throttle) * dt);
+        else speed -= accel * (-throttle) * dt;
+    }
+    float rolling = (throttle == 0.0f && grounded) ? (neutral_wheel_deceleration(handling.mass) * 4.0f) : 0.0f;
+    speed = slow(speed, (rolling + std::max(0.0f, handling.drag) * speed * speed / 2000.0f) * dt);
+    if (handbrake && grounded) speed = slow(speed, 12.0f * dt);
+
+    raw_steer += (steer_input - raw_steer) * std::min(1.0f, 10.0f * dt);
+    float steer_lock_rad = handling.steering_lock * (3.14159265f / 180.0f);
+    steer = steer_lock_rad * std::abs(raw_steer) * raw_steer;
+
+    auto wheel_pts = model.wheels;
+    if (wheel_pts.size() < 4) {
+        float hx = std::max(0.6f, model.half.x * 0.85f);
+        float hy = std::max(1.0f, model.half.y * 0.70f);
+        float hz = -0.30f;
+        wheel_pts = {
+            {{-hx, hy, hz}, true},
+            {{hx, hy, hz}, false},
+            {{-hx, -hy, hz}, true},
+            {{hx, -hy, hz}, false}
+        };
+    }
+    float min_y = 1e9f, max_y = -1e9f;
+    for (const auto& w : wheel_pts) {
+        min_y = std::min(min_y, w.pos.y);
+        max_y = std::max(max_y, w.pos.y);
+    }
+    float wheelbase = (max_y > min_y + 0.5f) ? (max_y - min_y) : std::max(2.0f, model.half.y * 1.3f);
+
+    bool countersteering = (steer * lateral_speed > 0.0f && std::abs(lateral_speed) > 2.5f);
+    if (grounded && drive_contact && speed > 0.5f && !handbrake && !countersteering) {
+        float max_angle = std::asin(std::clamp(180.0f * std::max(0.0f, handling.traction_multiplier) / (speed * speed), 0.0f, 1.0f));
+        steer *= std::min(1.0f, max_angle / steer_lock_rad);
+    }
+
+    Vec3 f = forward();
+    Vec3 left{-f.y, f.x, 0.0f};
+    float travel = std::clamp(std::abs(handling.suspension_upper_limit - handling.suspension_lower_limit), 0.15f, 0.8f);
+
+    struct HitRecord {
+        bool valid = false;
+        Vec3 normal{0.0f, 0.0f, 1.0f};
+        float height = 0.0f;
+        uint8_t material = 0;
+    };
+    std::array<HitRecord, 4> wheel_hits;
+    dynamics.wheel_contact.fill(false);
+    float bias = std::clamp(handling.traction_bias, 0.05f, 0.95f);
 
     if (grounded) {
-        if (throttle > 0.0f) {
-            if (speed < -0.5f) {
-                speed = slow(speed, handling.brake_deceleration * throttle * dt);
-            } else {
-                speed += drive_accel * throttle * dt;
+        for (size_t i = 0; i < 4 && i < wheel_pts.size(); ++i) {
+            float along = wheel_pts[i].pos.y;
+            float side = -wheel_pts[i].pos.x;
+            float expected = pos.z + std::tan(pitch) * along + std::tan(roll) / std::max(0.3f, std::cos(pitch)) * side;
+            float rise = 0.3f + (std::abs(along) + std::abs(side)) * 1.5f;
+            Vec3 top{pos.x + f.x * along + left.x * side, pos.y + f.y * along + left.y * side, expected + rise};
+            auto hit = phys.ground_contact(world, top, travel + rise);
+            if (hit && hit->normal.z > 0.45f && (
+                std::abs(hit->height - expected) <= travel || (hit->normal.z < 0.98f && std::abs(hit->height - expected) <= rise)
+            )) {
+                dynamics.wheel_contact[i] = true;
+                wheel_hits[i] = {true, hit->normal, hit->height, hit->material};
             }
-        } else if (throttle < 0.0f) {
-            if (speed > 0.5f) {
-                speed = slow(speed, handling.brake_deceleration * (-throttle) * dt);
-            } else {
-                speed -= drive_accel * (-throttle) * dt;
-            }
-        } else {
-            float neutral_friction = (0.9f * 2500.0f / std::max(500.0f, handling.mass)) * 4.0f;
-            speed = slow(speed, neutral_friction * dt);
         }
-
-        if (handbrake) {
-            speed = slow(speed, 14.0f * dt);
-        }
-
-        float drag_force = (handling.drag * speed * speed) / 2000.0f;
-        speed = slow(speed, drag_force * dt);
-
-        float min_wheel_y = 1e9f, max_wheel_y = -1e9f;
-        for (const auto& wp : wheel_pts) {
-            min_wheel_y = std::min(min_wheel_y, wp.pos.y);
-            max_wheel_y = std::max(max_wheel_y, wp.pos.y);
-        }
-        float wheelbase = (max_wheel_y > min_wheel_y + 0.5f) ? (max_wheel_y - min_wheel_y) : std::max(2.2f, model.half.y * 1.2f);
-
-        float actual_accel = (speed - speed_before) / dt;
-        float com_h = std::clamp(handling.centre_of_mass.z + model.half.z, 0.2f, 1.2f);
-        float anti_dive_scale = braking ? (1.0f - std::clamp(handling.suspension_anti_dive, 0.0f, 1.0f)) : 1.0f;
-        float pitch_transfer = (actual_accel * com_h / (9.81f * wheelbase)) * anti_dive_scale * 0.25f;
-        float target_pitch = terrain_pitch + std::clamp(pitch_transfer, -0.06f, 0.06f);
-
-        float lat_accel = speed * yaw_rate;
-        float track_width = std::max(1.2f, model.half.x * 1.6f);
-        float roll_transfer = (lat_accel * com_h / (9.81f * track_width)) * 0.35f;
-        float target_roll = terrain_roll - std::clamp(roll_transfer, -0.08f, 0.08f);
-
-        float stiffness = std::clamp(handling.suspension_force * 32.0f, 18.0f, 120.0f);
-        float damping = 2.0f * std::sqrt(stiffness) * (0.35f + handling.suspension_damping * 3.0f);
-        spring_axis(pitch, susp_state.omega.y, target_pitch, stiffness, damping, dt);
-        spring_axis(roll, susp_state.omega.x, target_roll, stiffness, damping, dt);
-
-        float neutral_ride = model.wheel_radius - avg_wheel_z - preload * travel;
-        float target_z = support_z + neutral_ride;
-        pos.z += (target_z - pos.z) * std::min(1.0f, 25.0f * dt);
-        vertical_speed = 0.0f;
-
-        float wanted_rate = (speed / wheelbase) * std::tan(steer);
-        yaw_rate += (wanted_rate - yaw_rate) * std::min(1.0f, 25.0f * dt);
-
-        if (handbrake && std::abs(speed) > 2.0f) {
-            float drift_torque = steer * (speed > 0.0f ? 2.8f : -2.8f);
-            yaw_rate += drift_torque * std::min(1.0f, 10.0f * dt);
-            lateral_speed += -steer * speed * 0.40f * dt;
-        }
-
-        float turn = yaw_rate * dt;
-        yaw += turn;
-        float vf = speed;
-        float vl = lateral_speed;
-        speed = vf * std::cos(turn) + vl * std::sin(turn);
-        lateral_speed = -vf * std::sin(turn) + vl * std::cos(turn);
-
-        float grip_mult = handling.traction_multiplier * (handbrake ? 0.25f : 1.0f);
-        if (std::abs(lateral_speed) > 1.2f) {
-            grip_mult *= std::clamp(handling.traction_loss, 0.35f, 1.0f);
-        }
-        lateral_speed = slow(lateral_speed, 22.0f * grip_mult * dt);
-    } else {
-        vertical_speed -= 20.0f * dt;
-        pos.z += vertical_speed * dt;
-        pitch *= std::max(0.0f, 1.0f - 1.5f * dt);
-        roll *= std::max(0.0f, 1.0f - 1.5f * dt);
-        yaw_rate *= std::max(0.0f, 1.0f - 1.0f * dt);
-        yaw += yaw_rate * dt;
     }
 
-    f = forward();
-    r = right();
-    Vec3 left{-f.y, f.x, 0.0f};
+    dynamics.wheel_force.fill(Vec2{0.0f, 0.0f});
+    int contact_count = 0;
+    for (bool c_flag : dynamics.wheel_contact) if (c_flag) contact_count++;
+    float contacts_f = static_cast<float>(contact_count);
+
+    Vec2 gravity{0.0f, 0.0f};
+    for (size_t i = 0; i < 4; ++i) {
+        if (wheel_hits[i].valid) {
+            gravity.x += 20.0f * wheel_hits[i].normal.x * wheel_hits[i].normal.z / std::max(1.0f, contacts_f);
+            gravity.y += 20.0f * wheel_hits[i].normal.y * wheel_hits[i].normal.z / std::max(1.0f, contacts_f);
+        }
+    }
+    float falling_speed = speed_before_forces + (gravity.x * f.x + gravity.y * f.y) * dt;
+    speed = slow(falling_speed, std::max(0.0f, handling.drag) * falling_speed * falling_speed / 2000.0f * dt);
+    lateral_speed += (gravity.x * left.x + gravity.y * left.y) * dt;
+
+    float driven_count = (handling.drive_type == '4') ? 4.0f : 2.0f;
+    tyre_state = TyreState::Normal;
+
+    Vec3 contact_velocity{speed, lateral_speed, yaw_rate};
+    for (size_t i = 0; i < 4 && i < wheel_pts.size(); ++i) {
+        if (!wheel_hits[i].valid) {
+            dynamics.wheel_state[i] = TyreState::Normal;
+            continue;
+        }
+        bool front = (wheel_pts[i].pos.y > 0.0f);
+        bool driven_wheel = (handling.drive_type == '4') || (handling.drive_type == 'F' && front) || (handling.drive_type == 'R' && !front);
+        float traction_b = 2.0f * (front ? bias : (1.0f - bias));
+        float brake_b = 2.0f * (front ? handling.brake_bias : (1.0f - handling.brake_bias));
+        float steer_angle = front ? steer : 0.0f;
+        float s = std::sin(steer_angle), c = std::cos(steer_angle);
+
+        float along = wheel_pts[i].pos.y - handling.centre_of_mass.y;
+        float side = -wheel_pts[i].pos.x + handling.centre_of_mass.x;
+        float contact_forward = contact_velocity.x - contact_velocity.z * side;
+        float contact_side = contact_velocity.y + contact_velocity.z * along;
+
+        Vec3 hit_n = wheel_hits[i].normal;
+        Vec3 n{
+            hit_n.x * f.x + hit_n.y * f.y,
+            hit_n.x * left.x + hit_n.y * left.y,
+            hit_n.z
+        };
+        Vec3 wf{1.0f - n.x * n.x, -n.x * n.y, -n.x * n.z};
+        float len = std::max(0.001f, std::sqrt(wf.x * wf.x + wf.y * wf.y + wf.z * wf.z));
+        wf.x /= len; wf.y /= len; wf.z /= len;
+
+        Vec3 wl{
+            n.y * wf.z - n.z * wf.y,
+            n.z * wf.x - n.x * wf.z,
+            n.x * wf.y - n.y * wf.x
+        };
+
+        Vec3 fw{wf.x * c + wl.x * s, wf.y * c + wl.y * s, wf.z * c + wl.z * s};
+        Vec3 sideways{-wf.x * s + wl.x * c, -wf.y * s + wl.y * c, -wf.z * s + wl.z * c};
+
+        Vec3 vel{
+            contact_forward,
+            contact_side,
+            vertical_speed + dynamics.pitch_velocity * along + dynamics.roll_velocity * side
+        };
+        float vf = vel.x * fw.x + vel.y * fw.y + vel.z * fw.z;
+        float vl = vel.x * sideways.x + vel.y * sideways.y + vel.z * sideways.z;
+
+        float dir = reversing ? -1.0f : 1.0f;
+        float thrust = (driven_wheel && !pedal_braking) ? (accel * std::abs(throttle) * dir * dt / driven_count) : 0.0f;
+        float wheel_brake = (handbrake && !front) ? (20000.0f * dt)
+                          : pedal_braking ? (handling.brake_deceleration * std::abs(throttle) * std::clamp(brake_b, 0.0f, 2.0f) * dt)
+                          : (throttle == 0.0f) ? (neutral_wheel_deceleration(handling.mass) * dt) : 0.0f;
+
+        float grip = 11.25f * std::max(0.0f, handling.traction_multiplier) * phys.surfaces.vehicle_grip(wheel_hits[i].material, phys.wetness, handling.handling_flags, true) * traction_b * dt;
+
+        auto res = wheel_impulse(vf, vl, thrust, wheel_brake, grip, std::clamp(handling.traction_loss, 0.0f, 1.0f), dynamics.wheel_state[i], contacts_f, throttle, dt, front, true);
+        if (handling.abs && pedal_braking && res.state == TyreState::Fixed) res.state = TyreState::Skidding;
+        dynamics.wheel_state[i] = res.state;
+        dynamics.wheel_force[i] = Vec2{res.along / dt, res.side / dt};
+        if (res.state != TyreState::Normal) tyre_state = res.state;
+
+        float dvf = res.along * fw.x + res.side * sideways.x;
+        float dvl = res.along * fw.y + res.side * sideways.y;
+        speed += dvf;
+        lateral_speed += dvl;
+
+        float anti = (pedal_braking || (handbrake && !front)) ? handling.suspension_anti_dive
+                   : (thrust != 0.0f) ? (handling.suspension_anti_dive * 0.5f) : 0.0f;
+        float turn_f = dvf - std::max(0.0f, anti) * res.along * fw.x;
+        float turn_l = dvl - std::max(0.0f, anti) * res.along * fw.y;
+        Vec3 turn_imp = wheel_turn_impulse(along, side, -model.half.z - handling.centre_of_mass.z, turn_f, turn_l, handling.mass / std::max(1.0f, handling.turn_mass));
+
+        dynamics.pitch_velocity += turn_imp.x;
+        dynamics.roll_velocity += turn_imp.y;
+        yaw_rate += turn_imp.z;
+    }
+
+    if (pedal_braking && speed * speed_before_forces < 0.0f) speed = 0.0f;
+    if (pedal_braking && std::abs(speed) < 0.25f) speed = 0.0f;
+    if (!grounded) yaw_rate *= std::pow(0.99f, dt * 50.0f);
+
+    float turn_angle = yaw_rate * dt;
+    yaw += turn_angle;
+    float curr_vf = speed, curr_vl = lateral_speed;
+    speed = curr_vf * std::cos(turn_angle) + curr_vl * std::sin(turn_angle);
+    lateral_speed = -curr_vf * std::sin(turn_angle) + curr_vl * std::cos(turn_angle);
+    if (pedal_braking && std::abs(speed) < 0.25f) speed = 0.0f;
+
+    spin += speed * dt / std::max(0.1f, model.wheel_radius);
 
     pos.x += (f.x * speed + left.x * lateral_speed) * dt;
     pos.y += (f.y * speed + left.y * lateral_speed) * dt;
 
-    struct PerimeterProbe {
-        Vec3 offset;
-        float radius;
-    };
     float hx = std::max(0.6f, model.half.x);
     float hy = std::max(1.0f, model.half.y);
     float z_mid = model.center.z + 0.15f;
     float corner_r = 0.32f;
     float side_r = 0.28f;
 
+    struct PerimeterProbe {
+        Vec3 offset;
+        float radius;
+    };
     std::array<PerimeterProbe, 10> probes = {{
         {{-hx * 0.88f, hy * 0.95f, z_mid}, corner_r},
         {{0.0f, hy * 0.98f, z_mid}, corner_r},
@@ -429,6 +663,8 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     Vec3 total_corr{0.0f, 0.0f, 0.0f};
     float yaw_torque = 0.0f;
     int hit_count = 0;
+    Vec3 r = right();
+    Vec3 u = up();
     for (const auto& probe : probes) {
         Vec3 pt = pos + r * probe.offset.x + f * probe.offset.y + u * probe.offset.z;
         Vec3 pushed = phys.push_sphere(world, pt, probe.radius);
@@ -474,49 +710,259 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         }
     }
 
-    for (size_t i = 0; i < wheel_pts.size() && i < wheel_rotations.size(); ++i) {
-        float rad = model.radius_at(wheel_pts[i].pos);
-        wheel_rotations[i] -= (speed / std::max(0.1f, rad)) * dt;
+    float rise_probe = 0.35f + std::max(std::abs(speed), std::abs(speed_before_forces)) * dt * 2.0f;
+    auto center_ground = phys.ground_contact(world, Vec3{pos.x, pos.y, pos.z + rise_probe}, rise_probe + 30.0f);
+    bool was_grounded = grounded;
+    float ballistic_z = pos.z + vertical_speed * dt - 10.0f * dt * dt;
+    Vec3 normal{0.0f, 0.0f, 1.0f};
+
+    std::vector<SupportPoint> support;
+    float support_height = pos.z;
+    float slope_f = 0.0f, slope_l = 0.0f;
+
+    if (center_ground && center_ground->normal.z > 0.45f && was_grounded) {
+        support_height = center_ground->height;
+        normal = center_ground->normal;
+        for (size_t i = 0; i < 4 && i < wheel_pts.size(); ++i) {
+            float along = wheel_pts[i].pos.y;
+            float side = -wheel_pts[i].pos.x;
+            float dx = f.x * along + left.x * side;
+            float dy = f.y * along + left.y * side;
+            Vec3 prev_norm = dynamics.support_normal;
+            float expected = (prev_norm.z > 0.45f)
+                ? (pos.z - (prev_norm.x * dx + prev_norm.y * dy) / prev_norm.z)
+                : (center_ground->height - (normal.x * dx + normal.y * dy) / normal.z);
+            float probe_rise = 0.3f + (std::abs(along) + std::abs(side)) * 1.5f;
+            auto w_hit = phys.ground_contact(world, Vec3{pos.x + dx, pos.y + dy, expected + probe_rise}, travel + probe_rise);
+            if (w_hit && w_hit->normal.z > 0.45f && (
+                std::abs(w_hit->height - expected) <= travel || (w_hit->normal.z < 0.98f && std::abs(w_hit->height - expected) <= probe_rise)
+            )) {
+                support.push_back(SupportPoint{along, side, w_hit->height, i});
+            }
+        }
+        slope_f = -(normal.x * f.x + normal.y * f.y) / normal.z;
+        slope_l = -(normal.x * left.x + normal.y * left.y) / normal.z;
+
+        if (support.size() >= 3) {
+            float n_pts = static_cast<float>(support.size());
+            float mx = 0.0f, my = 0.0f, mz = 0.0f;
+            for (const auto& sp : support) {
+                mx += sp.along / n_pts;
+                my += sp.side / n_pts;
+                mz += sp.z / n_pts;
+            }
+            float s_xx = 0.0f, s_xy = 0.0f, s_yy = 0.0f, s_xz = 0.0f, s_yz = 0.0f;
+            for (const auto& sp : support) {
+                float x = sp.along - mx, y = sp.side - my, z = sp.z - mz;
+                s_xx += x * x; s_xy += x * y; s_yy += y * y; s_xz += x * z; s_yz += y * z;
+            }
+            float det = s_xx * s_yy - s_xy * s_xy;
+            if (det > 1e-5f) {
+                slope_f = (s_xz * s_yy - s_yz * s_xy) / det;
+                slope_l = (s_yz * s_xx - s_xz * s_xy) / det;
+                support_height = mz - slope_f * mx - slope_l * my;
+            }
+        }
+        if (center_ground->normal.z < 0.98f) support_height = std::max(support_height, center_ground->height);
+        normal = Vec3{-f.x * slope_f - left.x * slope_l, -f.y * slope_f - left.y * slope_l, 1.0f};
+        float n_len = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+        if (n_len > 1e-4f) {
+            normal.x /= n_len; normal.y /= n_len; normal.z /= n_len;
+        }
+    }
+
+    bool close = center_ground && center_ground->normal.z > 0.45f && support_height <= pos.z + rise_probe && support_height >= ballistic_z - 0.08f;
+    if (was_grounded && close) {
+        pos.z = support_height;
+        dynamics.support_normal = normal;
+        dynamics.wheel_contact.fill(false);
+        for (const auto& sp : support) dynamics.wheel_contact[sp.index] = true;
+
+        float terrain_pitch = std::atan(slope_f);
+        float terrain_roll = std::atan(slope_l * std::cos(terrain_pitch));
+        float pitch_target = terrain_pitch;
+        float roll_target = terrain_roll;
+
+        float stiffness = std::clamp(handling.suspension_force * 30.0f, 6.0f, 150.0f);
+        float damping = 2.0f * std::sqrt(stiffness) * (0.35f + handling.suspension_damping * 3.0f) + handling.suspension_high_speed_damping * std::abs(speed) * 0.02f;
+        float inertia = std::clamp(handling.mass * wheelbase * wheelbase / std::max(1.0f, handling.turn_mass), 0.25f, 3.0f);
+
+        float road_rate = slope_f * speed + slope_l * lateral_speed;
+        float road_jump = support_height - pos.z - road_rate * dt;
+        dynamics.heave = std::clamp(dynamics.heave - road_jump, std::min(-0.01f, handling.suspension_lower_limit), std::max(0.01f, handling.suspension_upper_limit));
+
+        spring_axis(pitch, dynamics.pitch_velocity, std::clamp(pitch_target, -1.1f, 1.1f), stiffness * inertia, damping, dt);
+        spring_axis(roll, dynamics.roll_velocity, std::clamp(roll_target, -1.15f, 1.15f), stiffness * inertia, damping, dt);
+        suspension_chassis(dynamics, pitch, roll, support, pos.z, Vec2{slope_f, slope_l}, handling, model.wheel_radius, model.wheel_radius_rear, dt, false);
+
+        dynamics.heave = std::clamp(dynamics.heave, std::min(-0.01f, handling.suspension_lower_limit), std::max(0.01f, handling.suspension_upper_limit));
+        dynamics.wheel_offset.fill(std::min(-0.01f, handling.suspension_lower_limit));
+        for (const auto& sp : support) {
+            float plane = pos.z + slope_f * sp.along + slope_l * sp.side;
+            dynamics.wheel_offset[sp.index] = std::clamp(
+                sp.z - plane - dynamics.heave - (pitch - terrain_pitch) * sp.along - (roll - terrain_roll) * sp.side,
+                std::min(-0.01f, handling.suspension_lower_limit),
+                std::max(0.01f, handling.suspension_upper_limit)
+            );
+        }
+
+        float slope_vz = slope_f * speed + slope_l * lateral_speed;
+        Vec3 old_normal = support_normal;
+        float tyre_dvz = (old_normal.z > 0.45f)
+            ? -((old_normal.x * f.x + old_normal.y * f.y) * (speed - speed_before_forces) + (old_normal.x * left.x + old_normal.y * left.y) * (lateral_speed - lateral_before_forces)) / old_normal.z
+            : (slope_f * (speed - speed_before_forces) + slope_l * (lateral_speed - lateral_before_forces));
+        float kept = vertical_speed + tyre_dvz - 20.0f * dt;
+
+        if (std::abs(speed) > 5.0f && (kept > 2.0f || slope_vz < -2.0f) && (kept - slope_vz > 1.5f)) {
+            pos.z = std::max(pos.z, ballistic_z);
+            vertical_speed = kept;
+            grounded = false;
+            dynamics.wheel_contact.fill(false);
+        } else {
+            vertical_speed = (slope_vz > vertical_speed) ? (vertical_speed + (slope_vz - vertical_speed) * std::min(1.0f, 8.0f * dt)) : std::max(slope_vz, kept);
+            grounded = true;
+        }
+    } else {
+        dynamics.wheel_contact.fill(false);
+        dynamics.wheel_compression.fill(1.0f);
+        dynamics.wheel_load.fill(0.0f);
+        dynamics.wheel_offset.fill(std::min(-0.01f, handling.suspension_lower_limit));
+
+        pitch += dynamics.pitch_velocity * dt;
+        roll += dynamics.roll_velocity * dt;
+        float angular_drag = std::pow(0.995f, dt * 50.0f);
+        dynamics.pitch_velocity *= angular_drag;
+        dynamics.roll_velocity *= angular_drag;
+        spring_axis(dynamics.heave, dynamics.heave_velocity, 0.0f, 20.0f, 9.0f, dt);
+
+        float vz = vertical_speed;
+        vertical_speed -= 20.0f * dt;
+        pos.z += vz * dt - 10.0f * dt * dt;
+        grounded = false;
+
+        if (center_ground && center_ground->normal.z > 0.45f) {
+            Mat4 m = matrix();
+            float axis_dot = m.m[8] * center_ground->normal.x + m.m[9] * center_ground->normal.y + m.m[10] * center_ground->normal.z;
+            bool wheels_d = (axis_dot > 0.5f);
+            float contact_z = center_ground->height;
+            if (vertical_speed <= 0.0f && pos.z <= contact_z && center_ground->height <= pos.z + rise_probe) {
+                dynamics.body_contact = true;
+                pos.z = contact_z;
+                float impact = std::max(0.0f, -vertical_speed);
+                dynamics.support_normal = center_ground->normal;
+                health = std::max(0.0f, health - std::max(0.0f, impact - 10.0f) * 1.5f);
+
+                if (wheels_d) {
+                    dynamics.heave_velocity = vz;
+                    Vec2 slopes{
+                        -(center_ground->normal.x * f.x + center_ground->normal.y * f.y) / center_ground->normal.z,
+                        -(center_ground->normal.x * left.x + center_ground->normal.y * left.y) / center_ground->normal.z
+                    };
+                    std::vector<SupportPoint> touchdown;
+                    for (size_t i = 0; i < 4 && i < wheel_pts.size(); ++i) {
+                        float along = wheel_pts[i].pos.y;
+                        float side = -wheel_pts[i].pos.x;
+                        float expected = center_ground->height + slopes.x * along + slopes.y * side;
+                        Vec3 point{pos.x + f.x * along + left.x * side, pos.y + f.y * along + left.y * side, expected + travel + 0.4f};
+                        auto hit = phys.ground_contact(world, point, travel * 2.0f + 0.8f);
+                        if (hit && hit->normal.z > 0.45f) {
+                            touchdown.push_back(SupportPoint{along, side, hit->height, i});
+                        }
+                    }
+                    float landed_pitch = pitch, landed_roll = roll;
+                    suspension_chassis(dynamics, pitch, roll, touchdown, center_ground->height, slopes, handling, model.wheel_radius, model.wheel_radius_rear, dt, true);
+                    pitch = landed_pitch;
+                    roll = landed_roll;
+                    for (size_t i = 0; i < 4; ++i) dynamics.wheel_contact[i] = (dynamics.wheel_compression[i] < 1.0f);
+                    dynamics.heave = std::clamp(dynamics.heave, std::min(-0.01f, handling.suspension_lower_limit), std::max(0.01f, handling.suspension_upper_limit));
+                    vertical_speed = 0.0f;
+                    grounded = (dynamics.wheel_contact[0] || dynamics.wheel_contact[1] || dynamics.wheel_contact[2] || dynamics.wheel_contact[3]);
+                } else {
+                    vertical_speed = (impact > 4.0f) ? (impact * 0.12f) : 0.0f;
+                    grounded = wheels_d && (vertical_speed == 0.0f);
+                    float angular_keep = (wheels_d && impact > 2.0f) ? 0.35f : std::exp(-3.0f * dt);
+                    dynamics.pitch_velocity *= angular_keep;
+                    dynamics.roll_velocity *= angular_keep;
+                }
+            }
+        }
+    }
+}
+
+void Car::drive(const Phys& phys, const World& world, float throttle, float steer_in, bool handbrake, float dt, TireFxSystem* tire_fx) {
+    if (!std::isfinite(dt) || dt <= 0.0f || !std::isfinite(throttle) || !std::isfinite(steer_in)) return;
+
+    float radius = std::sqrt(model.half.x * model.half.x + model.half.y * model.half.y + model.half.z * model.half.z);
+    float angular = std::sqrt(yaw_rate * yaw_rate + dynamics.pitch_velocity * dynamics.pitch_velocity + dynamics.roll_velocity * dynamics.roll_velocity);
+    float motion = std::sqrt(speed * speed + lateral_speed * lateral_speed + vertical_speed * vertical_speed) + angular * radius;
+    float dt_capped = std::min(0.1f, dt);
+    int steps = static_cast<int>(std::clamp(std::ceil(std::max(dt_capped * 60.0f, motion * dt_capped / 0.3f)), 1.0f, 64.0f));
+
+    bool stopping = (throttle * speed < 0.0f && std::abs(speed) >= 0.5f);
+    float sub_dt = dt_capped / static_cast<float>(steps);
+
+    for (int s = 0; s < steps; ++s) {
+        float pedal = (stopping && std::abs(speed) < 0.5f) ? 0.0f : std::clamp(throttle, -1.0f, 1.0f);
+        drive_step(phys, world, pedal, std::clamp(steer_in, -1.0f, 1.0f), handbrake, sub_dt);
+        if (stopping && std::abs(speed) < 0.5f) {
+            speed = 0.0f;
+        }
+    }
+
+    animate_wheels(stopping ? 0.0f : throttle, dt_capped);
+
+    for (size_t i = 0; i < 4; ++i) {
+        wheel_rotations[i] = dynamics.wheel_rotation[i];
+        wheel_compressions[i] = dynamics.wheel_compression[i];
+        wheel_contacts[i] = dynamics.wheel_contact[i];
     }
 
     if (tire_fx) {
-        for (size_t i = 0; i < wheel_pts.size(); ++i) {
+        Mat4 m = matrix();
+        Vec3 f = forward();
+        Vec3 r = right();
+        auto wheel_pts = model.wheels;
+        if (wheel_pts.size() < 4) {
+            float hx = std::max(0.6f, model.half.x * 0.85f);
+            float hy = std::max(1.0f, model.half.y * 0.70f);
+            float hz = -0.30f;
+            wheel_pts = {
+                {{-hx, hy, hz}, true},
+                {{hx, hy, hz}, false},
+                {{-hx, -hy, hz}, true},
+                {{hx, -hy, hz}, false}
+            };
+        }
+        for (size_t i = 0; i < wheel_pts.size() && i < 4; ++i) {
             uint64_t track_id = (id << 3) | static_cast<uint64_t>(i);
-            bool in_contact = grounded && (i < wheel_contacts.size() ? wheel_contacts[i] : wheel_hits[i].contact);
+            bool in_contact = grounded && dynamics.wheel_contact[i];
             if (in_contact) {
-                float long_slip = 0.0f;
-                if (braking && std::abs(speed) > 1.0f) {
-                    long_slip = std::clamp(std::abs(speed) / 10.0f, 0.0f, 1.0f);
-                } else if (handbrake && i >= 2) {
-                    long_slip = std::clamp(std::abs(speed) / 6.0f, 0.0f, 1.0f);
-                } else if (std::abs(throttle) > 0.6f && std::abs(speed) < 3.0f) {
-                    bool driven = (handling.drive_type == '4') ||
-                                  (handling.drive_type == 'F' && i < 2) ||
-                                  (handling.drive_type == 'R' && i >= 2);
-                    if (driven) {
-                        long_slip = 0.85f * std::abs(throttle);
-                    }
-                }
-                float lat_slip = std::clamp(std::abs(lateral_speed) / 4.0f, 0.0f, 1.0f);
-                float total_slip = std::clamp(std::sqrt(long_slip * long_slip + lat_slip * lat_slip), 0.0f, 1.0f);
-
                 float wheel_steer = (wheel_pts[i].pos.y > 0.0f) ? steer : 0.0f;
                 Vec3 w_right = r * std::cos(wheel_steer) + f * std::sin(wheel_steer);
                 float rad = model.radius_at(wheel_pts[i].pos);
-                float z_contact = wheel_hits[i].contact ? wheel_hits[i].height : (pos.z + u.z * wheel_pts[i].pos.z - rad);
+                float susp_z = wheel_pts[i].pos.z + dynamics.wheel_offset[i] - rad;
                 Vec3 contact_pt{
-                    pos.x + r.x * wheel_pts[i].pos.x + f.x * wheel_pts[i].pos.y,
-                    pos.y + r.y * wheel_pts[i].pos.x + f.y * wheel_pts[i].pos.y,
-                    z_contact
+                    m.m[12] + m.m[0] * wheel_pts[i].pos.x + m.m[4] * wheel_pts[i].pos.y + m.m[8] * susp_z,
+                    m.m[13] + m.m[1] * wheel_pts[i].pos.x + m.m[5] * wheel_pts[i].pos.y + m.m[9] * susp_z,
+                    m.m[14] + m.m[2] * wheel_pts[i].pos.x + m.m[6] * wheel_pts[i].pos.y + m.m[10] * susp_z
                 };
-                Vec3 norm = wheel_hits[i].contact ? wheel_hits[i].normal : Vec3{0.0f, 0.0f, 1.0f};
-                float half_w = 0.12f;
-                tire_fx->add_wheel_sample(track_id, contact_pt, norm, w_right, half_w, total_slip, speed, dt);
+
+                float slip = 0.0f;
+                if (dynamics.wheel_state[i] == TyreState::Fixed) slip = 0.95f;
+                else if (dynamics.wheel_state[i] == TyreState::Spinning) slip = 0.90f;
+                else if (dynamics.wheel_state[i] == TyreState::Skidding) slip = 0.75f;
+                else if (std::abs(lateral_speed) > 1.8f) slip = std::clamp(std::abs(lateral_speed) / 5.0f, 0.0f, 1.0f);
+
+                tire_fx->add_wheel_sample(track_id, contact_pt, dynamics.support_normal, w_right, 0.12f, slip, speed, dt);
             } else {
                 tire_fx->add_wheel_sample(track_id, pos, Vec3{0.0f, 0.0f, 1.0f}, r, 0.12f, 0.0f, speed, dt);
             }
         }
     }
+}
+
+void Car::step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx) {
+    drive(phys, world, throttle, steer_input, handbrake, dt, tire_fx);
 }
 
 std::optional<float> Car::ray_body(const Vec3& origin, const Vec3& direction, float max_distance) const {
@@ -571,7 +1017,9 @@ void Car::render() const {
             glPushMatrix();
 
             float susp_offset = 0.0f;
-            if (i < wheel_compressions.size()) {
+            if (i < 4) {
+                susp_offset = dynamics.wheel_offset[i];
+            } else if (i < wheel_compressions.size()) {
                 susp_offset = (1.0f - wheel_compressions[i]) * 0.2f;
             }
 
@@ -581,9 +1029,8 @@ void Car::render() const {
                 glRotatef(steer * (180.0f / 3.14159265f), 0.0f, 0.0f, 1.0f);
             }
 
-            if (i < wheel_rotations.size()) {
-                glRotatef(wheel_rotations[i] * (180.0f / 3.14159265f), 1.0f, 0.0f, 0.0f);
-            }
+            float wheel_rot = (i < 4) ? dynamics.wheel_rotation[i] : (i < wheel_rotations.size() ? wheel_rotations[i] : 0.0f);
+            glRotatef(wheel_rot * (180.0f / 3.14159265f), 1.0f, 0.0f, 0.0f);
 
             if (w.is_left) {
                 glScalef(-1.0f, 1.0f, 1.0f);

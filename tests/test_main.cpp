@@ -662,7 +662,29 @@ int main() {
         sa::suspension_step(asym_state, asym_contacts, mass, turn_mass, force, damping, dt);
         assert(asym_state.omega.x != 0.0f || asym_state.omega.y != 0.0f);
 
-        std::cout << "  ✓ 4-wheel multi-link suspension forces and torque equilibrium passed\n";
+        sa::SuspensionLine s_line = sa::make_suspension_line({1.4f, -0.8f, -0.3f}, 0.25f, -0.15f, 0.35f);
+        assert(std::abs(s_line.spring_length - 0.40f) < 1e-5f);
+        assert(std::abs(s_line.line_length - 0.75f) < 1e-5f);
+        (void)s_line;
+
+        for (float radius : {0.25f, 0.6f}) {
+            for (float pitch : {-0.8f, 0.0f, 0.7f}) {
+                for (float roll : {-0.55f, 0.0f, 0.5f}) {
+                    for (float q : {-0.2f, 0.0f, 0.6f, 1.0f}) {
+                        auto line = sa::make_suspension_line({1.4f, -0.8f, -0.3f}, 0.25f, -0.15f, radius);
+                        float up = std::cos(pitch) * std::cos(roll);
+                        float ground = 0.12f + line.start.x * std::sin(pitch)
+                            + line.start.y * std::cos(pitch) * std::sin(roll)
+                            + (line.start.z - radius - q * line.spring_length) * up;
+                        float comp = sa::plane_compression(line, pitch, roll, 0.12f, ground);
+                        assert(std::abs(comp - q) < 1e-4f);
+                        (void)comp;
+                    }
+                }
+            }
+        }
+
+        std::cout << "  ✓ 4-wheel multi-link suspension lines, compression geometry, and torque equilibrium passed\n";
     }
 
     {
@@ -710,7 +732,10 @@ int main() {
         car.step(phys, world, -1.0f, 0.0f, false, dt);
         assert(car.current_gear == 0);
 
-        std::cout << "  ✓ arcade car physics step, acceleration, steering lock, and braking passed\n";
+        car.animate_wheels(1.0f, dt);
+        assert(car.dynamics.wheel_rotation[0] != 0.0f || car.dynamics.wheel_speed[0] != 0.0f);
+
+        std::cout << "  ✓ authentic GTA SA 4-wheel handling, suspension lines, substepping, and gearing passed\n";
     }
 
     {

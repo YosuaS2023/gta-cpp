@@ -54,6 +54,25 @@ public:
     }
 };
 
+enum class TyreState { Normal, Spinning, Skidding, Fixed };
+
+struct VehicleDynamics {
+    float heave = 0.0f;
+    float heave_velocity = 0.0f;
+    float pitch_velocity = 0.0f;
+    float roll_velocity = 0.0f;
+    std::array<float, 4> wheel_offset = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<bool, 4> wheel_contact = {true, true, true, true};
+    std::array<TyreState, 4> wheel_state = {TyreState::Normal, TyreState::Normal, TyreState::Normal, TyreState::Normal};
+    std::array<float, 4> wheel_compression = {1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, 4> wheel_load = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 4> wheel_rotation = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 4> wheel_speed = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<Vec2, 4> wheel_force = {{{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}}};
+    bool body_contact = false;
+    Vec3 support_normal{0.0f, 0.0f, 1.0f};
+};
+
 class Car {
 public:
     uint64_t id = 0;
@@ -84,6 +103,12 @@ public:
     float raw_steer = 0.0f;
     float engine_inertia_val = 0.5f;
 
+    VehicleDynamics dynamics;
+    TyreState tyre_state = TyreState::Normal;
+    float inertia_prev = 0.5f;
+    float inertia_smooth = 0.5f;
+    float spin = 0.0f;
+
     SuspensionState susp_state;
 
     bool manual_lights = false;
@@ -100,6 +125,9 @@ public:
 
     void toggle_headlights();
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
+    void drive(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
+    void drive_step(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt);
+    void animate_wheels(float throttle, float dt);
     void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void render() const;
     void render_lights(const Vec3& cam_pos) const;
