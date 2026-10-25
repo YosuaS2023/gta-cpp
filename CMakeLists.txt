@@ -26,6 +26,9 @@ add_library(sa_core STATIC
     src/ifp.cpp
     src/ped.cpp
     src/cj.cpp
+    src/vehdata.cpp
+    src/suspension.cpp
+    src/car.cpp
     src/world.cpp
     src/gl.cpp
     src/stream.cpp

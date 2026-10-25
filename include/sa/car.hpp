@@ -1,0 +1,116 @@
+#pragma once
+#include "math.hpp"
+#include "gl.hpp"
+#include "rw.hpp"
+#include "txd.hpp"
+#include "img.hpp"
+#include "phys.hpp"
+#include "world.hpp"
+#include "vehdata.hpp"
+#include "suspension.hpp"
+#include <string>
+#include <vector>
+#include <array>
+#include <unordered_map>
+#include <optional>
+#include <memory>
+
+namespace sa {
+
+struct WheelPlacement {
+    Vec3 pos{0.0f, 0.0f, 0.0f};
+    bool is_left = true;
+};
+
+struct CarDoor {
+    size_t index = 0;
+    Vec3 hinge{0.0f, 0.0f, 0.0f};
+    uint32_t body = 0;
+    uint32_t glass = 0;
+};
+
+class CarModel {
+public:
+    uint32_t body_list = 0;
+    uint32_t glass_list = 0;
+    uint32_t wheel_list = 0;
+    std::vector<WheelPlacement> wheels;
+    std::vector<CarDoor> doors;
+    Vec3 half{1.0f, 2.0f, 0.7f};
+    Vec3 center{0.0f, 0.0f, 0.0f};
+    Vec3 seat{-0.4f, 0.0f, 0.0f};
+    float wheel_radius = 0.35f;
+    float wheel_radius_rear = 0.35f;
+
+    float radius_at(const Vec3& w) const {
+        return (w.y > 0.0f) ? wheel_radius : wheel_radius_rear;
+    }
+};
+
+class Car {
+public:
+    uint64_t id = 0;
+    std::string name;
+    size_t def_index = 0;
+    CarHandling handling;
+    CarModel model;
+
+    Vec3 pos{0.0f, 0.0f, 0.0f};
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float roll = 0.0f;
+
+    float speed = 0.0f;
+    float lateral_speed = 0.0f;
+    float vertical_speed = 0.0f;
+    float yaw_rate = 0.0f;
+    float steer = 0.0f;
+    bool grounded = false;
+
+    std::array<float, 4> wheel_rotations = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 4> wheel_compressions = {1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<bool, 4> wheel_contacts = {true, true, true, true};
+    std::array<float, 4> door_angles = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    SuspensionState susp_state;
+
+    Vec3 forward() const;
+    Vec3 right() const;
+    Vec3 up() const;
+    Mat4 matrix() const;
+
+    void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt);
+    void render() const;
+};
+
+class VehicleManager {
+public:
+    std::vector<VehicleDef> defs;
+    std::unordered_map<std::string, Handling> handling_table;
+    CarCols carcols;
+    std::vector<Car> cars;
+
+    static VehicleManager load(const World& world);
+
+    std::optional<size_t> spawn(
+        World& world,
+        GlGpu& gpu,
+        std::string_view model_name,
+        Vec3 pos,
+        float yaw,
+        int c1 = -1,
+        int c2 = -1
+    );
+
+    void step(const Phys& phys, const World& world, float dt);
+    void render() const;
+
+private:
+    std::unordered_map<std::string, uint32_t> m_textures;
+    std::unordered_map<std::string, CarModel> m_model_cache;
+
+    uint32_t get_or_load_texture(World& world, GlGpu& gpu, const std::string& txd_name, const std::string& tex_name);
+    std::optional<CarModel> load_model(World& world, GlGpu& gpu, size_t def_idx, const std::array<Color3, 4>& paint);
+};
+
+}

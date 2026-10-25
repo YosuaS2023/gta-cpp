@@ -216,6 +216,53 @@ uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& 
     return list;
 }
 
+uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint32_t>>& tex) {
+    uint32_t list = glGenLists(1);
+    if (list == 0) return 0;
+    glNewList(list, GL_COMPILE);
+
+    for (size_t gi = 0; gi < m.geoms.size(); ++gi) {
+        const auto& g = m.geoms[gi];
+        const auto& g_tex = (gi < tex.size()) ? tex[gi] : std::vector<uint32_t>{};
+
+        for (size_t mi = 0; mi < g.parts.size(); ++mi) {
+            const auto& part = g.parts[mi];
+            if (part.empty()) continue;
+
+            const auto& mat = g.materials[mi];
+            uint32_t t = (mi < g_tex.size() && g_tex[mi] != 0) ? g_tex[mi] : m_white;
+            glBindTexture(GL_TEXTURE_2D, t);
+
+            glBegin(GL_TRIANGLES);
+            for (uint32_t idx : part) {
+                size_t i = idx;
+                if (i >= g.pos.size()) continue;
+
+                Color4 color = mat.color;
+                if (i < g.color.size()) {
+                    const auto& pre = g.color[i];
+                    color[0] = static_cast<uint8_t>((static_cast<uint32_t>(pre[0]) * color[0]) / 255);
+                    color[1] = static_cast<uint8_t>((static_cast<uint32_t>(pre[1]) * color[1]) / 255);
+                    color[2] = static_cast<uint8_t>((static_cast<uint32_t>(pre[2]) * color[2]) / 255);
+                }
+                glColor4ub(color[0], color[1], color[2], color[3]);
+
+                if (i < g.normal.size()) {
+                    glNormal3f(g.normal[i].x, g.normal[i].y, g.normal[i].z);
+                }
+                if (i < g.uv.size()) {
+                    glTexCoord2f(g.uv[i].x, g.uv[i].y);
+                }
+                glVertex3f(g.pos[i].x, g.pos[i].y, g.pos[i].z);
+            }
+            glEnd();
+        }
+    }
+
+    glEndList();
+    return list;
+}
+
 void GlGpu::free_model(uint32_t h) {
     if (h != 0) glDeleteLists(h, 1);
 }

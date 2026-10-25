@@ -3,6 +3,7 @@
 #include "sa/gl.hpp"
 #include "sa/phys.hpp"
 #include "sa/cj.hpp"
+#include "sa/car.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -129,10 +130,24 @@ int run_viewer(World& world) {
     auto cj = Cj::load(world.root, gpu);
     if (cj) {
         std::cout << "[+] CJ character loaded: " << cj->parts.size() << " clothing parts, "
-                  << cj->clips.size() << " animation clips\n\n";
+                  << cj->clips.size() << " animation clips\n";
     } else {
-        std::cout << "[-] CJ character not found, fallback to standard capsule.\n\n";
+        std::cout << "[-] CJ character not found, fallback to standard capsule.\n";
     }
+
+    std::cout << "[Vehicles] Loading vehicle definitions, handling, and colors...\n";
+    VehicleManager veh_mgr = VehicleManager::load(world);
+    std::cout << "[+] VehicleManager ready: " << veh_mgr.defs.size() << " models, "
+              << veh_mgr.handling_table.size() << " handlings, "
+              << veh_mgr.carcols.colours.size() << " palette entries\n\n";
+
+    Vec3 p_inf{2490.0f, -1670.0f, 15.0f};
+    if (auto g = phys.ground(world, p_inf, 50.0f)) p_inf.z = *g + 0.8f;
+    veh_mgr.spawn(world, gpu, "infernus", p_inf, 0.0f, 0, 1);
+
+    Vec3 p_gw{2498.0f, -1665.0f, 15.0f};
+    if (auto g = phys.ground(world, p_gw, 50.0f)) p_gw.z = *g + 0.8f;
+    veh_mgr.spawn(world, gpu, "greenwoo", p_gw, 1.57f, 1, 1);
 
     Vec3 cam_pos{2495.0f, -1685.0f, 40.0f};
     float cam_yaw = 0.0f;
@@ -141,6 +156,7 @@ int run_viewer(World& world) {
 
     bool walking_mode = false;
     Walker walker(cam_pos);
+    std::optional<size_t> driving_car;
 
     KeyTracker keys;
     auto prev_time = std::chrono::steady_clock::now();
@@ -156,9 +172,10 @@ int run_viewer(World& world) {
     }
 
     std::cout << "[+] Controls:\n";
-    std::cout << "    W/A/S/D: Move\n";
+    std::cout << "    W/A/S/D: Move / Drive\n";
+    std::cout << "    F / Enter: Enter / Exit vehicle\n";
+    std::cout << "    Space: Jump (walk) / Handbrake (drive) / Up (fly)\n";
     std::cout << "    V: Toggle Walk / Free-Fly mode\n";
-    std::cout << "    Space / Shift: Up / Down (or Jump in Walk mode)\n";
     std::cout << "    C: Crouch (in Walk mode)\n";
     std::cout << "    Mouse: Look around\n";
     std::cout << "    Tab: Toggle cursor lock\n";
@@ -193,8 +210,8 @@ int run_viewer(World& world) {
                 float sens = 0.0025f;
                 cam_yaw -= dx * sens;
                 cam_pitch -= dy * sens;
-                float min_pitch = walking_mode ? -1.2f : -1.55f;
-                float max_pitch = walking_mode ? 0.65f : 1.55f;
+                float min_pitch = (driving_car.has_value() || walking_mode) ? -1.2f : -1.55f;
+                float max_pitch = (driving_car.has_value() || walking_mode) ? 0.65f : 1.55f;
                 cam_pitch = std::clamp(cam_pitch, min_pitch, max_pitch);
                 SetCursorPos(center_pt.x, center_pt.y);
             }
@@ -210,13 +227,21 @@ int run_viewer(World& world) {
         }
 
         auto teleport_to = [&](Vec3 target) {
-            cam_pos = target;
-            if (walking_mode) {
+            if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+                auto& car = veh_mgr.cars[*driving_car];
+                car.pos = target;
+                if (auto g = phys.ground(world, target, 100.0f)) car.pos.z = *g + 0.8f;
+                car.speed = 0.0f;
+                car.vertical_speed = 0.0f;
+                cam_pitch = -0.15f;
+            } else if (walking_mode) {
                 walker.feet = target;
                 if (auto g = phys.ground(world, target, 100.0f)) {
                     walker.feet.z = *g;
                 }
                 cam_pitch = -0.2f;
+            } else {
+                cam_pos = target;
             }
         };
 
@@ -227,8 +252,47 @@ int run_viewer(World& world) {
         if (keys.pressed('5')) teleport_to({-2321.0f, -1637.0f, 520.0f});
         if (keys.pressed('6')) teleport_to({1415.0f, -805.0f, 120.0f});
 
+        if (keys.pressed('F') || keys.pressed(VK_RETURN)) {
+            if (driving_car.has_value()) {
+                if (*driving_car < veh_mgr.cars.size()) {
+                    auto& car = veh_mgr.cars[*driving_car];
+                    Vec3 r = car.right();
+                    Vec3 exit_pos = car.pos + r * 1.8f;
+                    exit_pos.z += 0.5f;
+                    if (auto g = phys.ground(world, exit_pos, 20.0f)) exit_pos.z = *g;
+                    walker.feet = exit_pos;
+                    walker.velocity = {0.0f, 0.0f};
+                    walker.vz = 0.0f;
+                }
+                driving_car = std::nullopt;
+                walking_mode = true;
+            } else if (!veh_mgr.cars.empty()) {
+                Vec3 user_pt = walking_mode ? walker.feet : cam_pos;
+                float best_dist_sq = 25.0f;
+                std::optional<size_t> best_car;
+                for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
+                    const auto& car = veh_mgr.cars[i];
+                    Vec3 diff = car.pos - user_pt;
+                    float d2 = diff.x * diff.x + diff.y * diff.y + diff.z * diff.z;
+                    if (d2 < best_dist_sq) {
+                        best_dist_sq = d2;
+                        best_car = i;
+                    }
+                }
+                if (best_car.has_value()) {
+                    driving_car = best_car;
+                    walking_mode = false;
+                }
+            }
+        }
+
         if (keys.pressed('V')) {
-            walking_mode = !walking_mode;
+            if (driving_car.has_value()) {
+                driving_car = std::nullopt;
+                walking_mode = true;
+            } else {
+                walking_mode = !walking_mode;
+            }
             if (walking_mode) {
                 walker.feet = cam_pos;
                 walker.vz = 0.0f;
@@ -251,7 +315,31 @@ int run_viewer(World& world) {
         Vec3 fwd, right, up;
         view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 
-        if (walking_mode) {
+        if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+            auto& car = veh_mgr.cars[*driving_car];
+            float throttle = 0.0f;
+            if (is_key_down('W')) throttle += 1.0f;
+            if (is_key_down('S')) throttle -= 1.0f;
+
+            float steer_in = 0.0f;
+            if (is_key_down('A')) steer_in += 1.0f;
+            if (is_key_down('D')) steer_in -= 1.0f;
+
+            bool handbrake = is_key_down(VK_SPACE);
+
+            car.step(phys, world, throttle, steer_in, handbrake, dt);
+
+            Vec3 pivot{car.pos.x, car.pos.y, car.pos.z + 1.2f};
+            float wanted_dist = 6.0f;
+            Vec3 cam_dir{-fwd.x, -fwd.y, -fwd.z};
+            float actual_dist = phys.camera_distance(world, pivot, cam_dir, wanted_dist);
+            cam_pos = {
+                pivot.x + cam_dir.x * actual_dist,
+                pivot.y + cam_dir.y * actual_dist,
+                pivot.z + cam_dir.z * actual_dist
+            };
+            view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
+        } else if (walking_mode) {
             float cy = std::cos(cam_yaw);
             float sy = std::sin(cam_yaw);
             float f = 0.0f, r = 0.0f;
@@ -326,6 +414,12 @@ int run_viewer(World& world) {
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
         }
 
+        for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
+            if (!driving_car.has_value() || *driving_car != i) {
+                veh_mgr.cars[i].step(phys, world, 0.0f, 0.0f, true, dt);
+            }
+        }
+
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));
         float tan_y = std::tan(fov_y * 0.5f);
         ViewFrustum frustum{cam_pos, fwd, right, up, tan_y * aspect, tan_y};
@@ -344,7 +438,17 @@ int run_viewer(World& world) {
             draws
         );
 
-        if (walking_mode && cj) {
+        if (!veh_mgr.cars.empty()) {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+            veh_mgr.render();
+        }
+
+        if (!driving_car.has_value() && walking_mode && cj) {
             glMatrixMode(GL_PROJECTION);
             glLoadMatrixf(proj_mat.data());
             glMatrixMode(GL_MODELVIEW);
@@ -364,13 +468,26 @@ int run_viewer(World& world) {
             frame_count = 0;
             fps_timer = 0.0f;
 
-            Vec3 query_pt = walking_mode ? Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.0f} : cam_pos;
+            Vec3 query_pt = cam_pos;
+            Vec3 disp_pos = cam_pos;
+            if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+                query_pt = veh_mgr.cars[*driving_car].pos;
+                disp_pos = veh_mgr.cars[*driving_car].pos;
+            } else if (walking_mode) {
+                query_pt = Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.0f};
+                disp_pos = walker.feet;
+            }
+
             auto g_hit = phys.ground_contact(world, query_pt, 50.0f);
             const char* mat_name = g_hit ? surface_name(g_hit->material) : "AIR";
             float ground_z = g_hit ? g_hit->height : 0.0f;
 
             wchar_t mode_str[64];
-            if (walking_mode) {
+            if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
+                const auto& car = veh_mgr.cars[*driving_car];
+                float kmh = std::abs(car.speed) * 3.6f;
+                swprintf_s(mode_str, L"DRIVE: %hs (%.0f km/h)", car.name.c_str(), kmh);
+            } else if (walking_mode) {
                 if (cj) {
                     swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());
                 } else {
@@ -388,9 +505,9 @@ int run_viewer(World& world) {
                 current_fps,
                 mat_name,
                 ground_z,
-                walking_mode ? walker.feet.x : cam_pos.x,
-                walking_mode ? walker.feet.y : cam_pos.y,
-                walking_mode ? walker.feet.z : cam_pos.z,
+                disp_pos.x,
+                disp_pos.y,
+                disp_pos.z,
                 draws.size(),
                 streamer.loaded,
                 streamer.dist_scale

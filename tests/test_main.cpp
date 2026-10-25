@@ -10,6 +10,9 @@
 #include "sa/ifp.hpp"
 #include "sa/ped.hpp"
 #include "sa/cj.hpp"
+#include "sa/vehdata.hpp"
+#include "sa/suspension.hpp"
+#include "sa/car.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -567,6 +570,135 @@ int main() {
         assert(cj.clip == "idle");
 
         std::cout << "  ✓ cj jump launch, airborne glide, and landing contact sequence passed\n";
+    }
+
+    {
+        const char* ide_sample =
+            "cars\n"
+            "411, infernus, infernus, car, INFERNUS, INFERN, null, richfamily, 10, 7, 0, 247, 0.7, 0.7, 0\n"
+            "end\n";
+        auto defs = sa::parse_vehicles_ide(ide_sample);
+        assert(defs.size() == 1);
+        assert(defs[0].id == 411);
+        assert(defs[0].model == "infernus");
+        assert(defs[0].txd == "infernus");
+        assert(defs[0].handling_id == "INFERNUS");
+        assert(defs[0].wheel_scale_front.has_value() && std::abs(*defs[0].wheel_scale_front - 0.7f) < 1e-4f);
+
+        const char* handling_sample =
+            "; test handling\n"
+            "INFERNUS 1400.0 3250.0 2.2 0.0 0.3 -0.15 70 0.85 0.80 0.52 5 240.0 28.0 10.0 R P 11.0 0.45 0.0 30.0 1.4 0.15 0.0 0.28 -0.05 0.5 0.0 0.2 0.54 35000 40002004 1 1 1\n"
+            "RCRAIDER 250.0 500.0 1.5 0.0 0.0 0.0 0 0.0 0.0 0.0 4 50.0 10.0 5.0 4 P 5.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1000 0 0 0 0\n";
+        auto hmap = sa::parse_handling(handling_sample);
+        assert(hmap.size() == 2);
+        auto it = hmap.find("INFERNUS");
+        assert(it != hmap.end());
+        assert(std::abs(it->second.mass - 1400.0f) < 1e-3f);
+        assert(std::abs(it->second.suspension_force - 1.4f) < 1e-3f);
+        assert(std::abs(it->second.suspension_damping - 0.15f) < 1e-3f);
+        assert(std::abs(it->second.engine_acceleration - 28.0f) < 1e-3f);
+
+        const char* carcols_sample =
+            "col\n"
+            "0,0,0\n"
+            "245,245,245\n"
+            "98, 238 238, 238\n"
+            "end\n"
+            "car\n"
+            "infernus, 0,1, 1,1\n"
+            "end\n";
+        auto cols = sa::parse_carcols(carcols_sample);
+        assert(cols.colours.size() >= 99);
+        assert(cols.colours[0].has_value() && (*cols.colours[0])[0] == 0);
+        assert(cols.colours[1].has_value() && (*cols.colours[1])[0] == 245);
+        assert(cols.colours[98].has_value() && (*cols.colours[98])[0] == 238);
+
+        std::array<sa::Color3, 4> palette = {{{255, 0, 0}, {0, 0, 255}, {0, 0, 0}, {0, 0, 0}}};
+        sa::Color4 primary_slot{60, 255, 0, 255};
+        sa::Color4 painted_p = sa::paint_color(primary_slot, palette);
+        assert(painted_p[0] == 255 && painted_p[1] == 0 && painted_p[2] == 0);
+
+        sa::Color4 secondary_slot{255, 0, 175, 255};
+        sa::Color4 painted_s = sa::paint_color(secondary_slot, palette);
+        assert(painted_s[0] == 0 && painted_s[1] == 0 && painted_s[2] == 255);
+
+        std::cout << "  ✓ vehicles.ide, handling.cfg, carcols parser, and vehicle palette re-coloring passed\n";
+    }
+
+    {
+        sa::SuspensionState state;
+        std::vector<sa::SuspensionContact> contacts = {
+            {{1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.5f, 0.5f},
+            {{-1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.5f, 0.5f},
+            {{1.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.5f, 0.5f},
+            {{-1.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.5f, 0.5f}
+        };
+
+        float mass = 1400.0f;
+        float turn_mass = 3250.0f;
+        float force = 1.4f;
+        float damping = 0.15f;
+        float dt = 0.05f;
+
+        sa::suspension_step(state, contacts, mass, turn_mass, force, damping, dt);
+        assert(state.delta_z > 0.0f);
+        assert(std::abs(state.pitch_rate) < 1e-4f);
+        assert(std::abs(state.roll_rate) < 1e-4f);
+
+        sa::SuspensionState asym_state;
+        std::vector<sa::SuspensionContact> asym_contacts = {
+            {{-1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.9f, 0.5f},
+            {{1.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.2f, 0.5f},
+            {{-1.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.2f, 0.5f},
+            {{1.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.2f, 0.5f}
+        };
+        sa::suspension_step(asym_state, asym_contacts, mass, turn_mass, force, damping, dt);
+        assert(asym_state.roll_rate != 0.0f);
+
+        std::cout << "  ✓ 4-wheel multi-link suspension forces and torque equilibrium passed\n";
+    }
+
+    {
+        sa::Car car;
+        car.name = "test_infernus";
+        car.pos = {0.0f, 0.0f, 10.0f};
+        car.yaw = 0.0f;
+        car.handling.mass = 1400.0f;
+        car.handling.turn_mass = 3250.0f;
+        car.handling.engine_acceleration = 28.0f;
+        car.handling.max_velocity = 60.0f;
+        car.handling.brake_deceleration = 10.0f;
+        car.handling.traction_loss = 0.85f;
+        car.handling.steering_lock = 30.0f;
+        car.handling.suspension_force = 1.4f;
+        car.handling.suspension_damping = 0.15f;
+        car.handling.suspension_bias = 0.5f;
+
+        sa::Vec3 f = car.forward();
+        sa::Vec3 r = car.right();
+        sa::Vec3 u = car.up();
+        float dot_fr = f.x * r.x + f.y * r.y + f.z * r.z;
+        float dot_fu = f.x * u.x + f.y * u.y + f.z * u.z;
+        assert(std::abs(dot_fr) < 1e-4f);
+        assert(std::abs(dot_fu) < 1e-4f);
+        (void)dot_fr;
+        (void)dot_fu;
+
+        sa::Phys phys;
+        sa::World world;
+        float dt = 0.05f;
+
+        car.grounded = true;
+        car.step(phys, world, 1.0f, 0.5f, false, dt);
+        assert(car.speed > 0.0f);
+        assert(car.steer > 0.0f);
+
+        float prev_speed = car.speed;
+        car.step(phys, world, -1.0f, 0.0f, false, dt);
+        assert(car.speed < prev_speed);
+        (void)prev_speed;
+
+        std::cout << "  ✓ arcade car physics step, acceleration, steering lock, and braking passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

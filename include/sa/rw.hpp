@@ -152,5 +152,6 @@ struct FrameInfo {
 };
 
 std::optional<std::pair<std::vector<AtomicPart>, std::vector<FrameInfo>>> dff_atomics(std::span<const uint8_t> d);
+void transform(Geometry& g, const FrameMatrix& m);
 
 }

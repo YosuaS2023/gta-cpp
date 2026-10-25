@@ -17,22 +17,26 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Animation Package (IFP)** | `include/sa/ifp.hpp`, `src/ifp.cpp` | `ifp.rs` | ANP3 & ANPK animation archive parser, bone track keyframes, slerp quaternion rotation, and translation lerp |
 | **Ped & Skinning (HAnim)** | `include/sa/ped.hpp`, `src/ped.cpp` | `ped.rs` | RenderWare HAnim (0x11E) skeleton hierarchies, Skin PLG (0x116), matrix inversion, and Linear Blend Skinning (LBS) |
 | **CJ Player Character** | `include/sa/cj.hpp`, `src/cj.cpp` | `cj.rs` | Clothing atlas overlay (`vest`, `head`, `hands`, `jeans`, `sneaker`), locomotion state machine, and animated 3D rendering |
+| **Vehicle Data & Handling** | `include/sa/vehdata.hpp`, `src/vehdata.cpp` | `vehdata.rs` | `vehicles.ide`, `handling.cfg` (with stock RCRAIDER float 14 repair), `carcols.dat` (with typo repair), and palette color swaps |
+| **4-Wheel Suspension** | `include/sa/suspension.hpp`, `src/suspension.cpp` | `suspension.rs` | Dynamic multi-link spring simulation, sequential damping, anti-reversal guards, and pitch/roll torque integration |
+| **Vehicle Engine & Physics** | `include/sa/car.hpp`, `src/car.cpp` | `car.rs` | Vehicle DFF parsing, wheel dummy transforms, bumper collisions, arcade acceleration, braking, lateral grip, and VehicleManager |
 | **Path Resolver** | `include/sa/game_paths.hpp`, `src/game_paths.cpp` | `world.rs` | Cross-platform case-insensitive asset resolver and GTA SA directory locator |
 | **World Database** | `include/sa/world.hpp`, `src/world.cpp` | `world.rs` | Aggregates all IDE definitions and IPL placements with LOD hierarchy links |
 | **OpenGL Renderer** | `include/sa/gl.hpp`, `src/gl.cpp` | `gl.rs` | Hardware texture uploading with auto-generated mipmaps, display list compiling, sky gradient, fog, and depth rendering |
 | **Dynamic Streamer** | `include/sa/stream.hpp`, `src/stream.cpp` | `stream.rs` | Camera view frustum culling, distance checks, LOD group swapping, and budget-limited model streaming |
-| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly & Walking mode with animated CJ, ground collision, and landmark teleports |
+| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls
 
 | Key | Action |
 | :--- | :--- |
-| **W / A / S / D** | Move camera / character |
+| **W / A / S / D** | Move camera (Fly) / Walk (Walking mode) / Throttle & Steer (Vehicle Driving) |
+| **F / Enter** | Enter / Exit nearest vehicle (within 5 meters) |
+| **Space** | Up (Fly) / Jump (Walk) / Handbrake (Vehicle Driving) |
 | **V** | Toggle between **Free-Fly Mode** and **Walking Mode** (snaps to terrain) |
-| **Space** | Up in Fly mode / Jump in Walk mode |
 | **C** | Down in Fly mode / Crouch in Walk mode |
-| **Shift** | Fast sprint / fast fly |
-| **Mouse** | Look around (first-person in Fly, orbit third-person in Walk) |
+| **Shift** | Fast sprint in Walk mode / fast fly |
+| **Mouse** | Look around (first-person in Fly, orbit third-person in Walk & Vehicle) |
 | **Tab** | Toggle mouse cursor lock |
 | **1 - 6** | Teleport to iconic landmarks (Grove St, LS Airport, San Fierro, LV Strip, Mt Chiliad, Vinewood) |
 | **[ / ]** | Adjust Time of Day (Hour - / +) |
