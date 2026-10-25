@@ -14,11 +14,14 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Collision Archives (COL)** | `include/sa/col.hpp`, `src/col.cpp` | `col.rs` | Binary parser for COLL, COL2, COL3, and COL4 archives with spheres, boxes, and triangle collision meshes |
 | **Surfaces & Adhesion** | `include/sa/surface.hpp`, `src/surface.cpp` | `surface.rs` | `surface.dat` / `surfinfo.dat` tyre adhesion tables, off-road grip multipliers, and audio footstep banks |
 | **Collision & Ground Physics** | `include/sa/phys.hpp`, `src/phys.cpp` | `phys.rs` | 2D spatial grid acceleration, Ericson triangle narrow-phase, ground raycasting, sphere push-out, and on-foot Walker capsule |
+| **Animation Package (IFP)** | `include/sa/ifp.hpp`, `src/ifp.cpp` | `ifp.rs` | ANP3 & ANPK animation archive parser, bone track keyframes, slerp quaternion rotation, and translation lerp |
+| **Ped & Skinning (HAnim)** | `include/sa/ped.hpp`, `src/ped.cpp` | `ped.rs` | RenderWare HAnim (0x11E) skeleton hierarchies, Skin PLG (0x116), matrix inversion, and Linear Blend Skinning (LBS) |
+| **CJ Player Character** | `include/sa/cj.hpp`, `src/cj.cpp` | `cj.rs` | Clothing atlas overlay (`vest`, `head`, `hands`, `jeans`, `sneaker`), locomotion state machine, and animated 3D rendering |
 | **Path Resolver** | `include/sa/game_paths.hpp`, `src/game_paths.cpp` | `world.rs` | Cross-platform case-insensitive asset resolver and GTA SA directory locator |
 | **World Database** | `include/sa/world.hpp`, `src/world.cpp` | `world.rs` | Aggregates all IDE definitions and IPL placements with LOD hierarchy links |
 | **OpenGL Renderer** | `include/sa/gl.hpp`, `src/gl.cpp` | `gl.rs` | Hardware texture uploading with auto-generated mipmaps, display list compiling, sky gradient, fog, and depth rendering |
 | **Dynamic Streamer** | `include/sa/stream.hpp`, `src/stream.cpp` | `stream.rs` | Camera view frustum culling, distance checks, LOD group swapping, and budget-limited model streaming |
-| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly & Walking mode, ground collision, time of day controls, and landmark teleports |
+| **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly & Walking mode with animated CJ, ground collision, and landmark teleports |
 
 ## Controls
 

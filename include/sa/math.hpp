@@ -25,6 +25,10 @@ struct Mat4 {
         0.0f, 0.0f, 1.0f, 0.0f,
         0.0f, 0.0f, 0.0f, 1.0f
     };
+
+    static inline Mat4 identity() { return Mat4{}; }
+    const float* data() const { return m.data(); }
+    float* data() { return m.data(); }
 };
 
 inline Mat4 model_matrix(const Vec3& pos, const Vec4& q, bool raw = false) {

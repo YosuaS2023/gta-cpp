@@ -23,6 +23,9 @@ add_library(sa_core STATIC
     src/col.cpp
     src/surface.cpp
     src/phys.cpp
+    src/ifp.cpp
+    src/ped.cpp
+    src/cj.cpp
     src/world.cpp
     src/gl.cpp
     src/stream.cpp

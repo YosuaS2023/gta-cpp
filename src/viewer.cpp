@@ -2,6 +2,7 @@
 #include "sa/stream.hpp"
 #include "sa/gl.hpp"
 #include "sa/phys.hpp"
+#include "sa/cj.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -123,6 +124,15 @@ int run_viewer(World& world) {
 
     GlGpu gpu;
     Streamer streamer(world);
+
+    std::cout << "[CJ] Loading player character parts and anim/ped.ifp...\n";
+    auto cj = Cj::load(world.root, gpu);
+    if (cj) {
+        std::cout << "[+] CJ character loaded: " << cj->parts.size() << " clothing parts, "
+                  << cj->clips.size() << " animation clips\n\n";
+    } else {
+        std::cout << "[-] CJ character not found, fallback to standard capsule.\n\n";
+    }
 
     Vec3 cam_pos{2495.0f, -1685.0f, 40.0f};
     float cam_yaw = 0.0f;
@@ -250,7 +260,19 @@ int run_viewer(World& world) {
 
             bool jump = keys.pressed(VK_SPACE);
             walker.crouched = is_key_down('C');
-            walker.step(phys, world, wish, jump, dt);
+
+            if (cj) {
+                if (jump) cj->request_jump(walker.grounded);
+                if (cj->take_jump_launch(walker.grounded, dt)) {
+                    walker.step(phys, world, wish, true, dt);
+                } else {
+                    walker.step(phys, world, wish, false, dt);
+                }
+                cj->update(wish, dt);
+                cj->movement_pose(walker.crouched, !walker.grounded, dt);
+            } else {
+                walker.step(phys, world, wish, jump, dt);
+            }
 
             Vec3 pivot{walker.feet.x, walker.feet.y, walker.feet.z + (walker.crouched ? 1.0f : 1.6f)};
             float wanted_dist = 3.5f;
@@ -313,6 +335,17 @@ int run_viewer(World& world) {
             draws
         );
 
+        if (walking_mode && cj) {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+            cj->render(walker.feet);
+        }
+
         SwapBuffers(hdc);
 
         ++frame_count;
@@ -327,11 +360,22 @@ int run_viewer(World& world) {
             const char* mat_name = g_hit ? surface_name(g_hit->material) : "AIR";
             float ground_z = g_hit ? g_hit->height : 0.0f;
 
+            wchar_t mode_str[64];
+            if (walking_mode) {
+                if (cj) {
+                    swprintf_s(mode_str, L"WALK: %hs", cj->clip.c_str());
+                } else {
+                    wcscpy_s(mode_str, L"WALK");
+                }
+            } else {
+                wcscpy_s(mode_str, L"FLY");
+            }
+
             wchar_t title_buf[320];
             swprintf_s(
                 title_buf,
                 L"sa-cpp [%s] | %.0f FPS | Mat: %hs (G: %.1fm) | Pos: %.0f %.0f %.0f | Drawn: %zu | Models: %zu | Dist: x%.2f",
-                walking_mode ? L"WALK" : L"FLY",
+                mode_str,
                 current_fps,
                 mat_name,
                 ground_z,

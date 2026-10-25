@@ -1,0 +1,445 @@
+#include "sa/cj.hpp"
+#include "sa/dat.hpp"
+#include "sa/img.hpp"
+#include <windows.h>
+#include <GL/gl.h>
+#include <cmath>
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+
+namespace sa {
+
+namespace {
+
+constexpr float MOVE_BLEND_TIME = 0.18f;
+
+static bool str_iequals(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool overlay_image(Image& base, const Image& clothing) {
+    if (base.w != clothing.w || base.h != clothing.h || base.rgba.size() != clothing.rgba.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < base.rgba.size(); i += 4) {
+        if (clothing.rgba[i + 3] != 0) {
+            base.rgba[i + 0] = clothing.rgba[i + 0];
+            base.rgba[i + 1] = clothing.rgba[i + 1];
+            base.rgba[i + 2] = clothing.rgba[i + 2];
+            base.rgba[i + 3] = clothing.rgba[i + 3];
+        }
+    }
+    base.alpha = false;
+    for (size_t i = 3; i < base.rgba.size(); i += 4) {
+        if (base.rgba[i] != 255) {
+            base.alpha = true;
+            break;
+        }
+    }
+    return true;
+}
+
+static std::optional<Image> load_txd_image(ImgArchive& img, std::string_view dict_name, std::string_view tex_name) {
+    std::string path = std::string(dict_name) + ".txd";
+    auto data = img.read(path);
+    if (!data) return std::nullopt;
+    auto images = parse_txd(*data);
+    if (!images) return std::nullopt;
+    for (auto& im : *images) {
+        if (str_iequals(im.name, tex_name)) {
+            return std::move(im);
+        }
+    }
+    return std::nullopt;
+}
+
+static Vec2 centroid_xy(const std::vector<Vec3>& verts) {
+    if (verts.empty()) return {0.0f, 0.0f};
+    double sx = 0.0, sy = 0.0;
+    for (const auto& v : verts) {
+        sx += v.x;
+        sy += v.y;
+    }
+    return Vec2{static_cast<float>(sx / verts.size()), static_cast<float>(sy / verts.size())};
+}
+
+}
+
+std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
+    auto img_path = resolve_path(root, "models/player.img");
+    if (!img_path) return std::nullopt;
+
+    auto img = ImgArchive::open(*img_path);
+    if (!img) return std::nullopt;
+
+    auto torso_img = load_txd_image(*img, "player_torso", "torso");
+    auto vest_img = load_txd_image(*img, "vest", "vest");
+    if (!torso_img || !vest_img) return std::nullopt;
+
+    overlay_image(*torso_img, *vest_img);
+    uint32_t torso_handle = gpu.texture(*torso_img);
+
+    auto face_img = load_txd_image(*img, "player_face", "face");
+    auto legs_img = load_txd_image(*img, "jeansdenim", "legs");
+    auto feet_img = load_txd_image(*img, "sneakerbincblk", "sneakerbincblk");
+    if (!face_img || !legs_img || !feet_img) return std::nullopt;
+
+    uint32_t head_handle = gpu.texture(*face_img);
+    uint32_t legs_handle = gpu.texture(*legs_img);
+    uint32_t feet_handle = gpu.texture(*feet_img);
+
+    struct PartDesc {
+        const char* dff;
+        uint32_t tex;
+    };
+    PartDesc outfit[5] = {
+        {"vest", torso_handle},
+        {"head", head_handle},
+        {"hands", torso_handle},
+        {"jeans", legs_handle},
+        {"sneaker", feet_handle}
+    };
+
+    std::vector<CjPart> parts;
+    parts.reserve(5);
+
+    for (const auto& desc : outfit) {
+        std::string dff_name = std::string(desc.dff) + ".dff";
+        auto dff_data = img->read(dff_name);
+        if (!dff_data) return std::nullopt;
+
+        auto ped = Ped::load(*dff_data);
+        if (!ped) return std::nullopt;
+
+        std::vector<size_t> offsets;
+        offsets.push_back(0);
+        for (const auto& g : ped->geometries) {
+            offsets.push_back(offsets.back() + g.pos.size());
+        }
+
+        parts.push_back(CjPart{std::move(*ped), desc.tex, std::move(offsets)});
+    }
+
+    auto ifp_path = resolve_path(root, "anim/ped.ifp");
+    if (!ifp_path) return std::nullopt;
+
+    std::ifstream ifp_file(*ifp_path, std::ios::binary);
+    if (!ifp_file.is_open()) return std::nullopt;
+    std::vector<uint8_t> ifp_data((std::istreambuf_iterator<char>(ifp_file)), std::istreambuf_iterator<char>());
+
+    auto pkg = parse_ifp(ifp_data);
+    if (!pkg) return std::nullopt;
+
+    std::unordered_map<std::string, Animation> clips;
+    auto find_anim = [&](const char* key, std::initializer_list<const char*> names) {
+        for (const char* name : names) {
+            for (const auto& a : pkg->animations) {
+                if (str_iequals(a.name, name)) {
+                    clips[key] = a;
+                    return;
+                }
+            }
+        }
+    };
+
+    find_anim("idle", {"idle_stance", "walk_civi"});
+    find_anim("walk", {"walk_player", "walk_civi"});
+    find_anim("run", {"run_player", "run_civi"});
+    find_anim("sprint", {"sprint_civi", "sprint_panic"});
+    find_anim("crouch", {"WEAPON_crouch"});
+    find_anim("crouch_walk", {"GunCrouchFwd"});
+    find_anim("jump", {"JUMP_glide"});
+    find_anim("jump_launch", {"JUMP_launch"});
+    find_anim("jump_land", {"JUMP_land"});
+    find_anim("fall", {"FALL_glide"});
+
+    std::vector<Vec3> all_bind;
+    for (const auto& p : parts) {
+        auto b = p.ped.bind_pose();
+        all_bind.insert(all_bind.end(), b.begin(), b.end());
+    }
+
+    float min_z = 1e9f;
+    for (const auto& v : all_bind) {
+        if (v.z < min_z) min_z = v.z;
+    }
+    float lift = -min_z;
+    Vec2 bind_xy = centroid_xy(all_bind);
+
+    Cj cj;
+    cj.parts = std::move(parts);
+    cj.clips = std::move(clips);
+    cj.clip = "idle";
+    cj.t = 0.0f;
+    cj.heading = 0.0f;
+    cj.lift = lift;
+    cj.bind_xy = bind_xy;
+    cj.blend_t = MOVE_BLEND_TIME;
+    cj.gait = "idle";
+
+    return cj;
+}
+
+void Cj::transition(std::string_view new_clip, float time) {
+    if (clip == new_clip) return;
+    blend_from = posed();
+    blend_t = 0.0f;
+    clip = std::string(new_clip);
+    t = time;
+}
+
+void Cj::update(Vec2 vel, float dt) {
+    float speed = std::sqrt(vel.x * vel.x + vel.y * vel.y);
+    std::string_view new_gait = "idle";
+    if (speed >= 7.0f) new_gait = "sprint";
+    else if (speed >= 3.0f) new_gait = "run";
+    else if (speed >= 0.3f) new_gait = "walk";
+
+    if (clips.find(std::string(new_gait)) == clips.end()) {
+        new_gait = "idle";
+    }
+
+    gait = std::string(new_gait);
+    movement_speed = speed;
+
+    if (!action.has_value()) {
+        transition(gait, 0.0f);
+        auto it = clips.find(clip);
+        if (it != clips.end()) {
+            t = std::fmod(t + dt, it->second.duration());
+        }
+    }
+
+    blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
+
+    if (speed > 0.3f) {
+        float want = std::atan2(vel.y, vel.x);
+        float d = want - heading;
+        constexpr float PI = 3.14159265f;
+        constexpr float TAU = 6.2831853f;
+        while (d > PI) d -= TAU;
+        while (d < -PI) d += TAU;
+        heading += d * std::min(1.0f, 12.0f * dt);
+    }
+}
+
+void Cj::movement_pose(bool crouched, bool airborne, float dt) {
+    bool landed = jump_airborne && !airborne;
+    jump_airborne = airborne;
+
+    if (landed) {
+        jump_launched = false;
+        if (!action.has_value()) {
+            std::string land_key = (movement_speed > 3.0f) ? "jump_land" : "fall";
+            if (clips.find(land_key) != clips.end()) {
+                action = land_key;
+                action_t = 0.0f;
+                transition(land_key, 0.0f);
+            }
+        }
+    }
+
+    if (action.has_value()) {
+        action_t += std::max(0.0f, dt);
+        auto it = clips.find(*action);
+        float dur = (it != clips.end()) ? it->second.duration() : 0.0f;
+        if (action_t < dur) {
+            clip = *action;
+            t = action_t;
+            return;
+        }
+        action = std::nullopt;
+        transition(gait, 0.0f);
+    }
+
+    std::string key = "idle";
+    if (airborne) {
+        key = (jump_launched || clips.find("fall") == clips.end()) ? "jump" : "fall";
+    } else if (crouched) {
+        key = (movement_speed > 0.3f) ? "crouch_walk" : "crouch";
+    } else {
+        transition(gait, 0.0f);
+        return;
+    }
+
+    auto it = clips.find(key);
+    if (it != clips.end()) {
+        transition(key, t);
+        float dur = it->second.duration();
+        if (key == "crouch" || key == "jump" || key == "fall") {
+            t = std::min(t + dt, dur);
+        } else {
+            t = std::fmod(t + dt, dur);
+        }
+    }
+}
+
+bool Cj::request_jump(bool grounded) {
+    if (!grounded || action.has_value() || jump_pending) return false;
+    if (clips.find("jump_launch") == clips.end()) return false;
+    action = "jump_launch";
+    action_t = 0.0f;
+    transition("jump_launch", 0.0f);
+    jump_pending = true;
+    return true;
+}
+
+bool Cj::take_jump_launch(bool grounded, float dt) {
+    if (!jump_pending) return false;
+    if (!grounded) {
+        jump_pending = false;
+        action = std::nullopt;
+        return false;
+    }
+    if (!action.has_value() || action->find("jump_launch") != 0) {
+        jump_pending = false;
+        return false;
+    }
+    auto it = clips.find(*action);
+    float dur = (it != clips.end()) ? it->second.duration() : 0.0f;
+    if (action_t + std::max(0.0f, dt) + 1e-5f >= dur) {
+        jump_pending = false;
+        jump_launched = true;
+        return true;
+    }
+    return false;
+}
+
+Mat4 Cj::matrix(Vec3 feet) const {
+    float a = heading - (3.14159265f * 0.5f);
+    float c = std::cos(a);
+    float s = std::sin(a);
+
+    Mat4 m = Mat4::identity();
+    m.m[0] = c;
+    m.m[1] = s;
+    m.m[2] = 0.0f;
+    m.m[3] = 0.0f;
+
+    m.m[4] = -s;
+    m.m[5] = c;
+    m.m[6] = 0.0f;
+    m.m[7] = 0.0f;
+
+    m.m[8] = 0.0f;
+    m.m[9] = 0.0f;
+    m.m[10] = 1.0f;
+    m.m[11] = 0.0f;
+
+    m.m[12] = feet.x;
+    m.m[13] = feet.y;
+    m.m[14] = feet.z + lift;
+    m.m[15] = 1.0f;
+    return m;
+}
+
+std::vector<std::vector<Vec3>> Cj::posed() {
+    auto anim_it = clips.find(clip);
+    const Animation* anim_ptr = (anim_it != clips.end()) ? &anim_it->second : nullptr;
+
+    std::vector<std::vector<Vec3>> all_parts;
+    all_parts.reserve(parts.size());
+
+    std::vector<Vec3> flat;
+    for (const auto& p : parts) {
+        std::vector<Vec3> posed_verts;
+        if (anim_ptr) {
+            posed_verts = p.ped.pose(*anim_ptr, t);
+        } else {
+            posed_verts = p.ped.bind_pose();
+        }
+        flat.insert(flat.end(), posed_verts.begin(), posed_verts.end());
+        all_parts.push_back(std::move(posed_verts));
+    }
+
+    Vec2 c = centroid_xy(flat);
+    Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
+
+    for (auto& part_verts : all_parts) {
+        for (auto& v : part_verts) {
+            v.x -= shift.x;
+            v.y -= shift.y;
+        }
+    }
+
+    if (clip == "crouch" || clip == "crouch_walk") {
+        float floor_z = 1e9f;
+        for (const auto& part_verts : all_parts) {
+            for (const auto& v : part_verts) {
+                if (v.z < floor_z) floor_z = v.z;
+            }
+        }
+        for (auto& part_verts : all_parts) {
+            for (auto& v : part_verts) {
+                v.z -= floor_z + lift;
+            }
+        }
+    }
+
+    if (blend_from.has_value() && blend_from->size() == all_parts.size()) {
+        float x = std::clamp(blend_t / MOVE_BLEND_TIME, 0.0f, 1.0f);
+        float amount = x * x * (3.0f - 2.0f * x);
+        for (size_t p_idx = 0; p_idx < all_parts.size(); ++p_idx) {
+            const auto& old_part = (*blend_from)[p_idx];
+            auto& cur_part = all_parts[p_idx];
+            if (old_part.size() == cur_part.size()) {
+                for (size_t v_idx = 0; v_idx < cur_part.size(); ++v_idx) {
+                    cur_part[v_idx].x = old_part[v_idx].x + (cur_part[v_idx].x - old_part[v_idx].x) * amount;
+                    cur_part[v_idx].y = old_part[v_idx].y + (cur_part[v_idx].y - old_part[v_idx].y) * amount;
+                    cur_part[v_idx].z = old_part[v_idx].z + (cur_part[v_idx].z - old_part[v_idx].z) * amount;
+                }
+            }
+        }
+    }
+
+    return all_parts;
+}
+
+void Cj::render(Vec3 feet) {
+    auto current_pose = posed();
+
+    glPushMatrix();
+    Mat4 m = matrix(feet);
+    glMultMatrixf(m.data());
+
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.5f);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+    for (size_t p_idx = 0; p_idx < parts.size(); ++p_idx) {
+        const auto& part = parts[p_idx];
+        const auto& verts = current_pose[p_idx];
+        glBindTexture(GL_TEXTURE_2D, part.texture_id);
+
+        for (size_t g_idx = 0; g_idx < part.ped.geometries.size(); ++g_idx) {
+            const auto& g = part.ped.geometries[g_idx];
+            size_t start_off = part.offsets[g_idx];
+
+            for (const auto& tri_strip : g.parts) {
+                glBegin(GL_TRIANGLES);
+                for (uint32_t idx : tri_strip) {
+                    size_t global_idx = start_off + idx;
+                    if (global_idx < verts.size() && idx < g.uv.size()) {
+                        glTexCoord2f(g.uv[idx].x, g.uv[idx].y);
+                        glVertex3f(verts[global_idx].x, verts[global_idx].y, verts[global_idx].z);
+                    }
+                }
+                glEnd();
+            }
+        }
+    }
+
+    glDisable(GL_ALPHA_TEST);
+    glPopMatrix();
+}
+
+}

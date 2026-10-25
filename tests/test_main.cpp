@@ -7,6 +7,8 @@
 #include "sa/surface.hpp"
 #include "sa/phys.hpp"
 #include "sa/world.hpp"
+#include "sa/ifp.hpp"
+#include "sa/ped.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -181,6 +183,56 @@ static std::pair<sa::World, sa::Phys> make_phys_fixture() {
 
     phys.ground_faces.push_back(sa::GroundFaces::build(model));
     return {std::move(world), std::move(phys)};
+}
+
+static std::vector<uint8_t> make_ifp_fixture() {
+    std::vector<uint8_t> d = {'A', 'N', 'P', '3', 0, 0, 0, 0};
+    auto append_name = [&](const char* s) {
+        uint8_t b[24] = {0};
+        size_t len = std::min(std::strlen(s), sizeof(b));
+        std::memcpy(b, s, len);
+        d.insert(d.end(), b, b + 24);
+    };
+    append_name("test");
+    uint32_t one = 1;
+    uint8_t one_b[4];
+    std::memcpy(one_b, &one, 4);
+    d.insert(d.end(), one_b, one_b + 4);
+    append_name("walk");
+    for (uint32_t val : {2u, 52u, 1u}) {
+        uint8_t b[4];
+        std::memcpy(b, &val, 4);
+        d.insert(d.end(), b, b + 4);
+    }
+    for (uint32_t kind : {4u, 3u}) {
+        append_name(kind == 4 ? "root" : "arm");
+        uint32_t bone_id = (kind == 4) ? 0 : 23;
+        for (uint32_t val : {kind, 2u, bone_id}) {
+            uint8_t b[4];
+            std::memcpy(b, &val, 4);
+            d.insert(d.end(), b, b + 4);
+        }
+        const int16_t time_vals[] = {0, 60};
+        for (int16_t time_val : time_vals) {
+            int16_t frame[5] = {0, 0, 0, 4096, time_val};
+            for (int16_t f : frame) {
+                uint8_t b[2];
+                std::memcpy(b, &f, 2);
+                d.insert(d.end(), b, b + 2);
+            }
+            if (kind == 4) {
+                int16_t trans[3] = {-1024, 512, 2048};
+                for (int16_t t : trans) {
+                    uint8_t b[2];
+                    std::memcpy(b, &t, 2);
+                    d.insert(d.end(), b, b + 2);
+                }
+            }
+        }
+    }
+    uint32_t total_sz = static_cast<uint32_t>(d.size() - 8);
+    std::memcpy(&d[4], &total_sz, 4);
+    return d;
 }
 
 int main() {
@@ -388,6 +440,79 @@ int main() {
         assert(std::abs(w.feet.z - 0.8f) < 0.001f);
 
         std::cout << "  ✓ walker step, jump, wall push-out, camera ray, and swim depth passed\n";
+    }
+
+    {
+        auto d = make_ifp_fixture();
+        d.insert(d.end(), 32, 0);
+        auto p = sa::parse_ifp(d);
+        assert(p.has_value());
+        assert(p->name == "test");
+        assert(p->animations.size() == 1);
+        assert(p->animations[0].name == "walk");
+
+        const auto& bones = p->animations[0].bones;
+        assert(bones.size() == 2);
+        assert(bones[1].bone_id == 23);
+        assert(bones[0].keyframes[1].time == 1.0f);
+        assert(bones[0].keyframes[1].translation.has_value());
+        assert(std::abs(bones[0].keyframes[1].translation->x - (-1.0f)) < 1e-4f);
+        assert(std::abs(bones[0].keyframes[1].translation->y - 0.5f) < 1e-4f);
+        assert(std::abs(bones[0].keyframes[1].translation->z - 2.0f) < 1e-4f);
+        assert(!bones[1].keyframes[0].translation.has_value());
+
+        auto k_half = sa::sample_bone(bones[0], 0.5f);
+        assert(k_half.has_value());
+        assert(k_half->translation.has_value());
+        assert(std::abs(k_half->translation->x - (-0.5f)) < 1e-4f);
+        assert(std::abs(k_half->translation->y - 0.25f) < 1e-4f);
+        assert(std::abs(k_half->translation->z - 1.0f) < 1e-4f);
+
+        std::cout << "  ✓ ifp ANP3 parser, keyframes, and slerp/lerp sampling passed\n";
+    }
+
+    {
+        sa::SkeletonBone b0{0, "root", 0, std::nullopt, 0};
+        sa::SkeletonBone b1{1, "child", 1, 0, 1};
+
+        sa::Geometry g;
+        g.pos.push_back(sa::Vec3{1.0f, 0.0f, 0.0f});
+
+        sa::Mat4 child_mat = sa::Mat4::identity();
+        child_mat.m[12] = 1.0f;
+        sa::Mat4 child_inv = sa::Mat4::identity();
+        child_inv.m[12] = -1.0f;
+
+        sa::Skin s;
+        s.used_bones = {0, 1};
+        s.indices.push_back({0, 1, 0, 0});
+        s.weights.push_back({0.5f, 0.5f, 0.0f, 0.0f});
+        s.inverse_bind = {sa::Mat4::identity(), child_inv};
+        s.bind_local = {sa::Mat4::identity(), child_mat};
+
+        sa::Ped ped;
+        ped.geometries.push_back(std::move(g));
+        ped.skins.push_back(std::move(s));
+        ped.bones = {b0, b1};
+        ped.order = {0, 1};
+
+        auto bind = ped.bind_pose();
+        assert(bind.size() == 1);
+        assert(std::abs(bind[0].x - 1.0f) < 1e-4f);
+        assert(std::abs(bind[0].y) < 1e-4f);
+        assert(std::abs(bind[0].z) < 1e-4f);
+
+        sa::Keyframe key{0.0f, sa::Vec4{0.0f, 0.0f, 0.0f, 1.0f}, sa::Vec3{3.0f, 0.0f, 0.0f}};
+        sa::BoneTrack bt{"child", 1, {key}};
+        sa::Animation anim{"test", {bt}};
+
+        auto posed = ped.pose(anim, 0.0f);
+        assert(posed.size() == 1);
+        assert(std::abs(posed[0].x - 2.0f) < 1e-4f);
+        assert(std::abs(posed[0].y) < 1e-4f);
+        assert(std::abs(posed[0].z) < 1e-4f);
+
+        std::cout << "  ✓ ped linear blend skinning and forward kinematics passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";
