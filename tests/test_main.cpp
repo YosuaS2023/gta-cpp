@@ -13,6 +13,8 @@
 #include "sa/vehdata.hpp"
 #include "sa/suspension.hpp"
 #include "sa/car.hpp"
+#include "sa/timecyc.hpp"
+#include "sa/weather.hpp"
 #include <iostream>
 #include <cassert>
 #include <cstring>
@@ -704,6 +706,132 @@ int main() {
         assert(car.current_gear == 0);
 
         std::cout << "  ✓ arcade car physics step, acceleration, steering lock, and braking passed\n";
+    }
+
+    {
+        // Test 16: TimeCycle parser, interpolation, wrap, and stock repair
+        std::string row_52;
+        for (int i = 1; i <= 52; ++i) {
+            if (i > 1) row_52 += " ";
+            row_52 += std::to_string(i);
+        }
+        std::string text_52;
+        for (int i = 0; i < 8; ++i) {
+            text_52 += row_52 + "\n";
+        }
+
+        auto c52 = sa::TimeCycle::parse(text_52);
+        assert(c52.has_value());
+        assert(c52->weathers.size() == 1);
+        const auto& e = c52->weathers[0][0];
+        assert(e.ambient.x == 1.0f && e.ambient.y == 2.0f && e.ambient.z == 3.0f);
+        assert(e.object_ambient.x == 4.0f && e.object_ambient.y == 5.0f && e.object_ambient.z == 6.0f);
+        assert(e.directional.x == 7.0f && e.directional.y == 8.0f && e.directional.z == 9.0f);
+        assert(e.sky_top.x == 10.0f && e.sky_top.y == 11.0f && e.sky_top.z == 12.0f);
+        assert(e.sky_bottom.x == 13.0f && e.sky_bottom.y == 14.0f && e.sky_bottom.z == 15.0f);
+        assert(e.sun_core.x == 16.0f && e.sun_core.y == 17.0f && e.sun_core.z == 18.0f);
+        assert(e.far_clip == 28.0f);
+        assert(e.fog_start == 29.0f);
+        assert(e.directional_multiplier == 52.0f);
+        (void)e;
+        (void)c52;
+
+        std::string row_51;
+        for (int i = 1; i <= 51; ++i) {
+            if (i > 1) row_51 += " ";
+            row_51 += std::to_string(i);
+        }
+        std::string text_51;
+        for (int i = 0; i < 8; ++i) {
+            text_51 += row_51 + "\n";
+        }
+        auto c51 = sa::TimeCycle::parse(text_51);
+        assert(c51.has_value());
+        assert(c51->weathers[0][0].directional_multiplier == 0.0f);
+        (void)c51;
+
+        float zeros[52] = {0.0f};
+        float hundreds[52];
+        for (int i = 0; i < 52; ++i) hundreds[i] = 100.0f;
+
+        sa::TimecycEntry a = sa::TimecycEntry::from_columns(zeros);
+        sa::TimecycEntry b = sa::TimecycEntry::from_columns(hundreds);
+
+        sa::TimeCycle c_alt;
+        c_alt.weathers.push_back({a, b, a, b, a, b, a, b});
+
+        const float mid_hours[] = {2.5f, 5.5f, 6.5f, 9.5f, 15.5f, 19.5f, 21.0f, 23.0f};
+        for (float h : mid_hours) {
+            sa::TimecycEntry sampled = c_alt.sample(0, h);
+            assert(std::abs(sampled.sky_top.x - 50.0f) < 1e-3f);
+            assert(std::abs(sampled.far_clip - 50.0f) < 1e-3f);
+            assert(std::abs(sampled.directional_multiplier - 50.0f) < 1e-3f);
+            (void)sampled;
+        }
+
+        for (size_t k = 0; k < 8; ++k) {
+            sa::TimecycEntry exact = c_alt.sample(0, sa::TIMECYC_HOURS[k]);
+            assert(std::abs(exact.far_clip - c_alt.weathers[0][k].far_clip) < 1e-3f);
+            (void)exact;
+        }
+
+        sa::TimecycEntry wrap24 = c_alt.sample(0, 24.0f);
+        sa::TimecycEntry wrap0 = c_alt.sample(0, 0.0f);
+        assert(std::abs(wrap24.far_clip - wrap0.far_clip) < 1e-3f);
+        (void)wrap24;
+        (void)wrap0;
+
+        sa::TimecycEntry wrap_neg = c_alt.sample(0, -1.0f);
+        sa::TimecycEntry wrap_23 = c_alt.sample(0, 23.0f);
+        assert(std::abs(wrap_neg.far_clip - wrap_23.far_clip) < 1e-3f);
+        (void)wrap_neg;
+        (void)wrap_23;
+
+        auto fallback = sa::TimeCycle::create_fallback();
+        assert(!fallback.weathers.empty());
+        sa::TimecycEntry noon = fallback.sample(0, 12.0f);
+        sa::TimecycEntry midnight = fallback.sample(0, 0.0f);
+        assert(noon.far_clip >= 800.0f);
+        assert(noon.sky_top.z > midnight.sky_top.z);
+        (void)noon;
+        (void)midnight;
+
+        std::cout << "  ✓ timecyc parser, 24-hour wrap, midnight interpolation, and stock PC repair passed\n";
+    }
+
+    {
+        // Test 17: Weather system, regions, 64-hour pattern sequences, and sun kinematics
+        sa::WeatherSystem ws;
+        assert(sa::get_region({2495.0f, -1685.0f, 13.0f}) == sa::Region::La);
+        assert(sa::get_region({-2026.0f, 156.0f, 29.0f}) == sa::Region::Sf);
+        assert(sa::get_region({2027.0f, 1007.0f, 10.0f}) == sa::Region::Lv);
+        assert(sa::get_region({-500.0f, 2200.0f, 50.0f}) == sa::Region::Desert);
+        assert(sa::get_region({0.0f, 0.0f, 0.0f}) == sa::Region::Country);
+
+        assert(ws.weather_at(sa::Region::La, 46) == 16);
+        for (uint32_t h = 0; h < 64; ++h) {
+            assert(ws.weather_at(sa::Region::La, h) == ws.weather_at(sa::Region::La, h + 64));
+        }
+
+        auto fallback = sa::TimeCycle::create_fallback();
+        sa::WeatherSky noon_sky = ws.update(fallback, {2495.0f, -1685.0f, 13.0f}, 12.0f, 0.016f);
+        sa::WeatherSky night_sky = ws.update(fallback, {2495.0f, -1685.0f, 13.0f}, 0.0f, 0.016f);
+
+        assert(noon_sky.light_mult > night_sky.light_mult);
+        assert(noon_sky.sun_dir.z > 0.9f);
+        assert(night_sky.sun_dir.z > 0.0f);
+        (void)noon_sky;
+        (void)night_sky;
+
+        ws.forced_weather = 8;
+        for (int i = 0; i < 300; ++i) {
+            ws.update(fallback, {-2026.0f, 156.0f, 29.0f}, 12.0f, 0.05f);
+        }
+        assert(ws.rain_intensity > 0.9f);
+
+        ws.render_rain({0.0f, 0.0f, 0.0f}, 0.016f);
+
+        std::cout << "  ✓ regional weather sequences, hourly sky blend, sun direction kinematics, and rain physics passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

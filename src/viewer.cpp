@@ -4,6 +4,9 @@
 #include "sa/phys.hpp"
 #include "sa/cj.hpp"
 #include "sa/car.hpp"
+#include "sa/timecyc.hpp"
+#include "sa/weather.hpp"
+#include "sa/game_paths.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -47,21 +50,26 @@ struct KeyTracker {
     }
 };
 
-static Vec3 get_sky_horizon(uint32_t hour) {
-    if (hour >= 7 && hour <= 18) return {0.62f, 0.74f, 0.86f};
-    if (hour == 6 || hour == 19) return {0.86f, 0.56f, 0.38f};
-    if (hour == 5 || hour == 20) return {0.30f, 0.30f, 0.40f};
-    return {0.04f, 0.06f, 0.12f};
-}
-
-static Vec3 get_sky_top(uint32_t hour) {
-    if (hour >= 7 && hour <= 18) return {0.35f, 0.55f, 0.82f};
-    if (hour == 6 || hour == 19) return {0.45f, 0.35f, 0.55f};
-    if (hour == 5 || hour == 20) return {0.15f, 0.15f, 0.25f};
-    return {0.01f, 0.02f, 0.05f};
-}
-
 int run_viewer(World& world) {
+    std::cout << "[TIMECYC] Loading 24-hour atmospheric lighting cycle...\n";
+    TimeCycle timecyc;
+    auto tc_path = resolve_path(world.root, "data/timecyc.dat");
+    if (tc_path) {
+        auto loaded = TimeCycle::load_from_file(*tc_path);
+        if (loaded) {
+            timecyc = std::move(*loaded);
+            std::cout << "[+] Loaded timecyc.dat with " << timecyc.weathers.size() << " weathers\n";
+        }
+    }
+    if (timecyc.weathers.empty()) {
+        timecyc = TimeCycle::create_fallback();
+        std::cout << "[+] Using built-in fallback time cycle\n";
+    }
+
+    WeatherSystem weather_sys;
+    float game_time = 12.0f;
+    bool time_advancing = false;
+
     std::cout << "[PHYS] Initializing collision and spatial partition...\n";
     auto t_phys = std::chrono::steady_clock::now();
     Phys phys = Phys::load(world);
@@ -184,6 +192,9 @@ int run_viewer(World& world) {
     std::cout << "    Tab: Toggle cursor lock\n";
     std::cout << "    1 - 6: Teleport to iconic landmarks\n";
     std::cout << "    [ / ]: Change hour (Time of day)\n";
+    std::cout << "    T: Toggle 24-hour day/night time flow\n";
+    std::cout << "    K / L: Cycle GTA SA weather presets\n";
+    std::cout << "    U: Reset to auto regional weather (LA, SF, LV, Desert, Country)\n";
     std::cout << "    - / =: Adjust draw distance\n\n";
 
     while (!s_quit) {
@@ -308,12 +319,47 @@ int run_viewer(World& world) {
             }
         }
 
-        if (keys.pressed(VK_OEM_4)) streamer.hour = (streamer.hour + 23) % 24;
-        if (keys.pressed(VK_OEM_6)) streamer.hour = (streamer.hour + 1) % 24;
+        if (keys.pressed(VK_OEM_4)) {
+            game_time = std::fmod(game_time - 1.0f + 24.0f, 24.0f);
+        }
+        if (keys.pressed(VK_OEM_6)) {
+            game_time = std::fmod(game_time + 1.0f, 24.0f);
+        }
+        if (keys.pressed('T')) {
+            time_advancing = !time_advancing;
+        }
+        if (keys.pressed('K')) {
+            if (!weather_sys.forced_weather.has_value()) {
+                weather_sys.forced_weather = WEATHER_NAMES.size() - 1;
+            } else if (*weather_sys.forced_weather == 0) {
+                weather_sys.forced_weather = WEATHER_NAMES.size() - 1;
+            } else {
+                weather_sys.forced_weather = *weather_sys.forced_weather - 1;
+            }
+        }
+        if (keys.pressed('L')) {
+            if (!weather_sys.forced_weather.has_value()) {
+                weather_sys.forced_weather = 0;
+            } else {
+                weather_sys.forced_weather = (*weather_sys.forced_weather + 1) % WEATHER_NAMES.size();
+            }
+        }
+        if (keys.pressed('U')) {
+            weather_sys.forced_weather = std::nullopt;
+        }
+
+        if (time_advancing) {
+            game_time += dt * 0.25f;
+            if (game_time >= 24.0f) {
+                game_time -= 24.0f;
+                weather_sys.day++;
+            }
+        }
 
         if (keys.pressed(VK_OEM_PLUS)) streamer.dist_scale = std::min(4.0f, streamer.dist_scale + 0.25f);
         if (keys.pressed(VK_OEM_MINUS)) streamer.dist_scale = std::max(0.25f, streamer.dist_scale - 0.25f);
 
+        streamer.hour = static_cast<uint32_t>(game_time) % 24;
         streamer.night = (streamer.hour < 6 || streamer.hour >= 20) ? 1.0f : 0.0f;
 
         Mat4 view_mat;
@@ -442,14 +488,17 @@ int run_viewer(World& world) {
         auto draws = streamer.frame(world, gpu, frustum, 12.0f);
 
         Mat4 proj_mat = projection_matrix(fov_y, aspect, 1.0f, streamer.lod_far);
-        Vec3 sky_top = get_sky_top(streamer.hour);
-        Vec3 sky_horizon = get_sky_horizon(streamer.hour);
+        WeatherSky sky = weather_sys.update(timecyc, cam_pos, game_time, dt);
+
+        float effective_fog_far = std::min(streamer.lod_far, sky.far_clip);
+        float effective_fog_start = std::clamp(sky.fog_start, 0.0f, effective_fog_far - 10.0f);
 
         render_frame(
             s_client_w, s_client_h,
             proj_mat, view_mat,
-            sky_top, sky_horizon,
-            0.38f, streamer.lod_far, 150.0f,
+            sky.sky_top, sky.sky_bottom,
+            sky.ambient, sky.directional, sky.sun_dir,
+            effective_fog_far, effective_fog_start,
             draws
         );
 
@@ -460,7 +509,7 @@ int run_viewer(World& world) {
             glLoadMatrixf(view_mat.data());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
-            veh_mgr.render(0.38f);
+            veh_mgr.render(sky.object_ambient, sky.directional, sky.sun_dir);
         }
 
         if (!driving_car.has_value() && walking_mode && cj) {
@@ -472,6 +521,14 @@ int run_viewer(World& world) {
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
             cj->render(walker.feet);
+        }
+
+        if (sky.rain > 0.01f) {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            weather_sys.render_rain(cam_pos, dt);
         }
 
         SwapBuffers(hdc);
@@ -518,11 +575,17 @@ int run_viewer(World& world) {
                 wcscpy_s(mode_str, L"FLY");
             }
 
-            wchar_t title_buf[320];
+            uint32_t cur_hour = static_cast<uint32_t>(game_time) % 24;
+            uint32_t cur_min = static_cast<uint32_t>((game_time - std::floor(game_time)) * 60.0f) % 60;
+            const char* rain_str = (sky.rain > 0.05f) ? " [RAIN]" : "";
+            const char* time_flow_str = time_advancing ? " >" : "";
+
+            wchar_t title_buf[350];
             swprintf_s(
                 title_buf,
-                L"sa-cpp [%s] | %.0f FPS | Mat: %hs (G: %.1fm) | Pos: %.0f %.0f %.0f | Drawn: %zu | Models: %zu | Dist: x%.2f",
+                L"sa-cpp [%s] | [%02u:%02u%hs %hs%hs] | %.0f FPS | Mat: %hs (G: %.1fm) | Pos: %.0f %.0f %.0f | Drawn: %zu | Dist: x%.2f",
                 mode_str,
+                cur_hour, cur_min, time_flow_str, sky.name.data(), rain_str,
                 current_fps,
                 mat_name,
                 ground_z,
@@ -530,7 +593,6 @@ int run_viewer(World& world) {
                 disp_pos.y,
                 disp_pos.z,
                 draws.size(),
-                streamer.loaded,
                 streamer.dist_scale
             );
             SetWindowTextW(hwnd, title_buf);

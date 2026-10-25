@@ -108,6 +108,7 @@ public:
 
     void step(const Phys& phys, const World& world, float dt);
     void render(float ambient = 0.38f) const;
+    void render(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) const;
 
 private:
     std::unordered_map<std::string, uint32_t> m_generic_textures;

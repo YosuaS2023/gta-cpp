@@ -21,6 +21,8 @@ inline Vec3& operator+=(Vec3& a, const Vec3& b) { a.x += b.x; a.y += b.y; a.z +=
 inline Vec3& operator-=(Vec3& a, const Vec3& b) { a.x -= b.x; a.y -= b.y; a.z -= b.z; return a; }
 inline Vec3& operator*=(Vec3& a, float s) { a.x *= s; a.y *= s; a.z *= s; return a; }
 
+
+
 struct Vec4 {
     float x = 0.0f, y = 0.0f, z = 0.0f, w = 0.0f;
 };

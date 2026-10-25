@@ -40,6 +40,9 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Tab** | Toggle mouse cursor lock |
 | **1 - 6** | Teleport to iconic landmarks (Grove St, LS Airport, San Fierro, LV Strip, Mt Chiliad, Vinewood) |
 | **[ / ]** | Adjust Time of Day (Hour - / +) |
+| **T** | Toggle dynamic 24-hour day/night time flow |
+| **K / L** | Cycle GTA SA weather presets (LA, SF Fog, Rain, Sandstorm, etc.) |
+| **U** | Reset to automatic regional weather (LA, SF, LV, Desert, Countryside) |
 | **- / =** | Adjust LOD draw distance scaling |
 
 ## Build & Run

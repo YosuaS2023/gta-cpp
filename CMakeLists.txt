@@ -34,6 +34,8 @@ add_library(sa_core STATIC
     src/stream.cpp
     src/viewer.cpp
     src/game_paths.cpp
+    src/timecyc.cpp
+    src/weather.cpp
 )
 
 target_include_directories(sa_core PUBLIC

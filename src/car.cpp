@@ -828,4 +828,12 @@ void VehicleManager::render(float ambient) const {
     end_vehicle_lighting();
 }
 
+void VehicleManager::render(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) const {
+    setup_vehicle_lighting(ambient, directional, sun_dir);
+    for (const auto& car : cars) {
+        car.render();
+    }
+    end_vehicle_lighting();
+}
+
 }

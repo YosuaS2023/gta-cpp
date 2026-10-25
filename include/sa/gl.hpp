@@ -33,6 +33,7 @@ private:
 Mat4 projection_matrix(float fov_y, float aspect, float near_z, float far_z);
 void view_matrix(const Vec3& eye, float yaw, float pitch, Mat4& out_view, Vec3& out_fwd, Vec3& out_right, Vec3& out_up);
 void setup_vehicle_lighting(float ambient);
+void setup_vehicle_lighting(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir);
 void end_vehicle_lighting();
 
 void render_frame(
@@ -40,6 +41,15 @@ void render_frame(
     const Mat4& proj, const Mat4& view,
     const Vec3& sky_top, const Vec3& sky_horizon,
     float ambient, float fog_far, float fog_start,
+    const std::vector<DrawCmd>& draws
+);
+
+void render_frame(
+    int width, int height,
+    const Mat4& proj, const Mat4& view,
+    const Vec3& sky_top, const Vec3& sky_horizon,
+    const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir,
+    float fog_far, float fog_start,
     const std::vector<DrawCmd>& draws
 );
 

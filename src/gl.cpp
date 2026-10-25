@@ -301,7 +301,7 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
     return list;
 }
 
-void setup_vehicle_lighting(float ambient) {
+void setup_vehicle_lighting(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) {
     glDisable(GL_FOG);
     glEnable(GL_LIGHTING);
     glEnable(GL_COLOR_MATERIAL);
@@ -311,12 +311,14 @@ void setup_vehicle_lighting(float ambient) {
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_TRUE);
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-    float a_val = std::clamp(ambient + 0.45f, 0.70f, 0.90f);
-    float amb[4] = {a_val, a_val, a_val, 1.0f};
+    float a_val_x = std::clamp(ambient.x + 0.15f, 0.20f, 1.0f);
+    float a_val_y = std::clamp(ambient.y + 0.15f, 0.20f, 1.0f);
+    float a_val_z = std::clamp(ambient.z + 0.15f, 0.20f, 1.0f);
+    float amb[4] = {a_val_x, a_val_y, a_val_z, 1.0f};
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
 
-    float sun_pos[4] = {0.45f, 0.35f, 0.82f, 0.0f};
-    float diff[4] = {0.35f, 0.35f, 0.35f, 1.0f};
+    float sun_pos[4] = {sun_dir.x, sun_dir.y, sun_dir.z, 0.0f};
+    float diff[4] = {directional.x, directional.y, directional.z, 1.0f};
     float zero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     glLightfv(GL_LIGHT0, GL_POSITION, sun_pos);
     glLightfv(GL_LIGHT0, GL_DIFFUSE, diff);
@@ -325,6 +327,14 @@ void setup_vehicle_lighting(float ambient) {
 
     float spec[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, spec);
+}
+
+void setup_vehicle_lighting(float ambient) {
+    setup_vehicle_lighting(
+        Vec3{ambient, ambient, ambient},
+        Vec3{0.35f, 0.35f, 0.35f},
+        Vec3{0.45f, 0.35f, 0.82f}
+    );
 }
 
 void end_vehicle_lighting() {
@@ -391,9 +401,13 @@ void render_frame(
     int width, int height,
     const Mat4& proj, const Mat4& view,
     const Vec3& sky_top, const Vec3& sky_horizon,
-    float ambient, float fog_far, float fog_start,
+    const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir,
+    float fog_far, float fog_start,
     const std::vector<DrawCmd>& draws
 ) {
+    (void)directional;
+    (void)sun_dir;
+
     glViewport(0, 0, width, height);
     glClearColor(sky_horizon.x, sky_horizon.y, sky_horizon.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -418,7 +432,7 @@ void render_frame(
     glEnd();
 
     glEnable(GL_LIGHTING);
-    float a[4] = {ambient, ambient, ambient, 1.0f};
+    float a[4] = {ambient.x, ambient.y, ambient.z, 1.0f};
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, a);
 
     float one[4] = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -464,6 +478,24 @@ void render_frame(
 
     glDisable(GL_LIGHTING);
     glDisable(GL_COLOR_MATERIAL);
+}
+
+void render_frame(
+    int width, int height,
+    const Mat4& proj, const Mat4& view,
+    const Vec3& sky_top, const Vec3& sky_horizon,
+    float ambient, float fog_far, float fog_start,
+    const std::vector<DrawCmd>& draws
+) {
+    render_frame(
+        width, height, proj, view,
+        sky_top, sky_horizon,
+        Vec3{ambient, ambient, ambient},
+        Vec3{0.35f, 0.35f, 0.35f},
+        Vec3{0.45f, 0.35f, 0.82f},
+        fog_far, fog_start,
+        draws
+    );
 }
 
 }
