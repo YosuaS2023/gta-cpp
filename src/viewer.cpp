@@ -191,7 +191,8 @@ int run_viewer(World& world) {
     std::cout << "    Mouse: Look around\n";
     std::cout << "    Tab: Toggle cursor lock\n";
     std::cout << "    1 - 6: Teleport to iconic landmarks\n";
-    std::cout << "    [ / ]: Change hour (Time of day)\n";
+    std::cout << "    H: Toggle vehicle headlights (auto on at night / rain)\n";
+    std::cout << "    [ / ]: Change hour (Time of day - test night at 21:00 or 0:00)\n";
     std::cout << "    T: Toggle 24-hour day/night time flow\n";
     std::cout << "    K / L: Cycle GTA SA weather presets\n";
     std::cout << "    U: Reset to auto regional weather (LA, SF, LV, Desert, Country)\n";
