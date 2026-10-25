@@ -1,0 +1,9 @@
+build/
+*.exe
+*.lib
+*.pdb
+*.obj
+*.rar
+.vs/
+
+PRD/
