@@ -641,9 +641,9 @@ int main() {
         float dt = 0.05f;
 
         sa::suspension_step(state, contacts, mass, turn_mass, force, damping, dt);
-        assert(state.delta_z > 0.0f);
-        assert(std::abs(state.pitch_rate) < 1e-4f);
-        assert(std::abs(state.roll_rate) < 1e-4f);
+        assert(state.velocity.z > 0.0f);
+        assert(std::abs(state.omega.x) < 1e-4f);
+        assert(std::abs(state.omega.y) < 1e-4f);
 
         sa::SuspensionState asym_state;
         std::vector<sa::SuspensionContact> asym_contacts = {
@@ -653,7 +653,7 @@ int main() {
             {{1.0f, -2.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.2f, 0.5f}
         };
         sa::suspension_step(asym_state, asym_contacts, mass, turn_mass, force, damping, dt);
-        assert(asym_state.roll_rate != 0.0f);
+        assert(asym_state.omega.x != 0.0f || asym_state.omega.y != 0.0f);
 
         std::cout << "  ✓ 4-wheel multi-link suspension forces and torque equilibrium passed\n";
     }

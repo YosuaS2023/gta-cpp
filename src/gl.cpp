@@ -276,9 +276,12 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
                     if (i >= g.pos.size()) continue;
 
                     Color4 pre = (i < g.color.size()) ? g.color[i] : Color4{255, 255, 255, 255};
-                    uint8_t cr = static_cast<uint8_t>((static_cast<uint32_t>(pre[0]) * color[0]) / 255);
-                    uint8_t cg = static_cast<uint8_t>((static_cast<uint32_t>(pre[1]) * color[1]) / 255);
-                    uint8_t cb = static_cast<uint8_t>((static_cast<uint32_t>(pre[2]) * color[2]) / 255);
+                    float pr = std::clamp(static_cast<float>(pre[0]) / 255.0f, 0.65f, 1.0f);
+                    float pg = std::clamp(static_cast<float>(pre[1]) / 255.0f, 0.65f, 1.0f);
+                    float pb = std::clamp(static_cast<float>(pre[2]) / 255.0f, 0.65f, 1.0f);
+                    uint8_t cr = static_cast<uint8_t>(std::clamp(pr * color[0], 0.0f, 255.0f));
+                    uint8_t cg = static_cast<uint8_t>(std::clamp(pg * color[1], 0.0f, 255.0f));
+                    uint8_t cb = static_cast<uint8_t>(std::clamp(pb * color[2], 0.0f, 255.0f));
                     glColor4ub(cr, cg, cb, color[3]);
 
                     Vec3 n = (i < g.normal.size()) ? g.normal[i] : fallback;
@@ -299,6 +302,7 @@ uint32_t GlGpu::vehicle_model(const Model& m, const std::vector<std::vector<uint
 }
 
 void setup_vehicle_lighting(float ambient) {
+    glDisable(GL_FOG);
     glEnable(GL_LIGHTING);
     glEnable(GL_COLOR_MATERIAL);
     glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
@@ -307,12 +311,12 @@ void setup_vehicle_lighting(float ambient) {
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_TRUE);
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-    float a_val = std::clamp(ambient + 0.15f, 0.25f, 0.55f);
+    float a_val = std::clamp(ambient + 0.45f, 0.70f, 0.90f);
     float amb[4] = {a_val, a_val, a_val, 1.0f};
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, amb);
 
     float sun_pos[4] = {0.45f, 0.35f, 0.82f, 0.0f};
-    float diff[4] = {0.55f, 0.55f, 0.55f, 1.0f};
+    float diff[4] = {0.35f, 0.35f, 0.35f, 1.0f};
     float zero[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     glLightfv(GL_LIGHT0, GL_POSITION, sun_pos);
     glLightfv(GL_LIGHT0, GL_DIFFUSE, diff);
@@ -324,6 +328,7 @@ void setup_vehicle_lighting(float ambient) {
 }
 
 void end_vehicle_lighting() {
+    glEnable(GL_FOG);
     glDisable(GL_LIGHT0);
     glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_FALSE);
     glDisable(GL_NORMALIZE);
