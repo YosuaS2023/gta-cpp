@@ -334,15 +334,13 @@ int run_viewer(World& world) {
 
             car.step(phys, world, throttle, steer_in, handbrake, dt);
 
-            cam_yaw += car.yaw_rate * dt;
-            if (std::abs(car.speed) > 1.5f) {
-                float diff = car.yaw - cam_yaw;
-                constexpr float pi = 3.14159265f;
-                constexpr float tau = 2.0f * pi;
-                while (diff > pi) diff -= tau;
-                while (diff < -pi) diff += tau;
-                cam_yaw += diff * std::min(1.0f, 2.0f * dt);
-            }
+            float diff = car.yaw - cam_yaw;
+            constexpr float pi = 3.14159265f;
+            constexpr float tau = 2.0f * pi;
+            while (diff > pi) diff -= tau;
+            while (diff < -pi) diff += tau;
+            float follow_speed = (std::abs(car.speed) > 0.5f) ? 3.5f : 1.5f;
+            cam_yaw += diff * std::min(1.0f, follow_speed * dt);
 
             view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 

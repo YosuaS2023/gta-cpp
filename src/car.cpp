@@ -329,9 +329,15 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         float drag_force = (handling.drag * speed * speed) / 2000.0f;
         speed = slow(speed, drag_force * dt);
 
+        float min_wheel_y = 1e9f, max_wheel_y = -1e9f;
+        for (const auto& wp : wheel_pts) {
+            min_wheel_y = std::min(min_wheel_y, wp.pos.y);
+            max_wheel_y = std::max(max_wheel_y, wp.pos.y);
+        }
+        float wheelbase = (max_wheel_y > min_wheel_y + 0.5f) ? (max_wheel_y - min_wheel_y) : std::max(2.2f, model.half.y * 1.2f);
+
         float actual_accel = (speed - speed_before) / dt;
         float com_h = std::clamp(handling.centre_of_mass.z + model.half.z, 0.2f, 1.2f);
-        float wheelbase = std::max(1.8f, model.half.y * 1.6f);
         float anti_dive_scale = braking ? (1.0f - std::clamp(handling.suspension_anti_dive, 0.0f, 1.0f)) : 1.0f;
         float pitch_transfer = (actual_accel * com_h / (9.81f * wheelbase)) * anti_dive_scale * 0.25f;
         float target_pitch = terrain_pitch + std::clamp(pitch_transfer, -0.06f, 0.06f);
@@ -355,9 +361,9 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         yaw_rate += (wanted_rate - yaw_rate) * std::min(1.0f, 25.0f * dt);
 
         if (handbrake && std::abs(speed) > 2.0f) {
-            float drift_torque = steer * (speed > 0.0f ? 2.6f : -2.6f);
-            yaw_rate += drift_torque * std::min(1.0f, 8.0f * dt);
-            lateral_speed += steer * speed * 0.35f * dt;
+            float drift_torque = steer * (speed > 0.0f ? 2.8f : -2.8f);
+            yaw_rate += drift_torque * std::min(1.0f, 10.0f * dt);
+            lateral_speed += -steer * speed * 0.40f * dt;
         }
 
         float turn = yaw_rate * dt;
@@ -367,13 +373,11 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         speed = vf * std::cos(turn) + vl * std::sin(turn);
         lateral_speed = -vf * std::sin(turn) + vl * std::cos(turn);
 
-        float centripetal = -speed * yaw_rate;
-        lateral_speed += centripetal * 0.15f * dt;
-        float grip_mult = handling.traction_multiplier * (handbrake ? 0.28f : 1.0f);
-        if (std::abs(lateral_speed) > 1.5f) {
-            grip_mult *= std::clamp(handling.traction_loss, 0.4f, 1.0f);
+        float grip_mult = handling.traction_multiplier * (handbrake ? 0.25f : 1.0f);
+        if (std::abs(lateral_speed) > 1.2f) {
+            grip_mult *= std::clamp(handling.traction_loss, 0.35f, 1.0f);
         }
-        lateral_speed = slow(lateral_speed, 18.0f * grip_mult * dt);
+        lateral_speed = slow(lateral_speed, 22.0f * grip_mult * dt);
     } else {
         vertical_speed -= 20.0f * dt;
         pos.z += vertical_speed * dt;
@@ -383,8 +387,12 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
         yaw += yaw_rate * dt;
     }
 
-    pos.x += (f.x * speed + r.x * lateral_speed) * dt;
-    pos.y += (f.y * speed + r.y * lateral_speed) * dt;
+    f = forward();
+    r = right();
+    Vec3 left{-f.y, f.x, 0.0f};
+
+    pos.x += (f.x * speed + left.x * lateral_speed) * dt;
+    pos.y += (f.y * speed + left.y * lateral_speed) * dt;
 
     struct PerimeterProbe {
         Vec3 offset;
