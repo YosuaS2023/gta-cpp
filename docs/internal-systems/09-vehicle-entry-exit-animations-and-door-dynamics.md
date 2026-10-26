@@ -26,10 +26,12 @@ Sistem animasi kendaraan dibagi menjadi dua siklus utama: **Memasuki Kendaraan (
 
 ### 1.1 `CarEntry` State Machine
 Konstanta waktu dan tahapan:
-- `ALIGN = 0.2667s` (`car_align_l` / `car_align_r`)
-- `OPEN = 0.3333s` (`car_open_l` / `car_open_r`): Memutar sudut pintu dari $0.0$ menuju $1.0$, memutar SFX `Sfx::DoorOpen`.
-- `GET_IN = 1.0000s` (`car_getin_l` / `car_getin_r`): Memutar sudut pintu kembali dari $1.0$ menuju $0.0$, memutar SFX `Sfx::DoorClose`.
-- **Carjacking / Pullout**: Jika kendaraan memiliki pengemudi (`driver_removed == false`), pada waktu `pull_start()` CJ memainkan clip `pullout` / `pullout_r` selama durasi clip native `ped.ifp` sebelum masuk.
+- `approach`: Berjalan dari posisi berdiri menuju pintu kendaraan (`clip = walk`).
+- `ALIGN = 0.15s` (`car_align_l` / `car_align_r`): Penyesuaian arah menghadap handle pintu mobil.
+- `OPEN = 1.10s` (`car_open_l` / `car_open_r`): Memutar sudut pintu dari $0.0$ menuju $1.0$, memutar SFX `Sfx::DoorOpen`.
+- **Carjacking / Pullout**: Jika kendaraan memiliki pengemudi (`driver_removed == false`), pada waktu `pull_start()` CJ memainkan clip `pullout` / `pullout_r` selama durasi clip native `ped.ifp` sebelum masuk dan memutar suara pukulan `Sfx::Punch`.
+- `getin` (`car_getin_l` / `car_getin_r`, durasi $1.00\text{s}$ native): CJ secara fisik melangkah masuk ke dalam kendaraan. Posisi `e.feet()` melakukan interpolasi smoothstep ($s = 3k^2 - 2k^3$) dari `door` di aspal luar langsung menuju `seat` kabin pengemudi.
+- `close` (`car_close_l` / `car_close_r`, durasi $0.60\text{s}$ native): CJ yang telah duduk di kursi pengemudi menarik pintu mobil hingga tertutup. Sudut pintu berputar dari $1.0$ kembali ke $0.0$, dan memicu audio kait pintu `Sfx::DoorClose` pada $75\%$ fase penutupan pintu sebelum driving mode aktif.
 
 ### 1.2 `CarExit` State Machine
 - `getout`: Durasi native clip `car_getout_l` / `car_getout_r`. Pintu terbuka hingga sudut $1.0$, memicu `Sfx::DoorOpen`.
