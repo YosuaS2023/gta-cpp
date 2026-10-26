@@ -151,6 +151,12 @@ struct CarEntry {
     bool jacked = false;
     bool driver_removed = false;
 
+    Vec3 seat{0.0f, 0.0f, 0.0f};
+    bool has_seat = false;
+    float getin = 0.6f;
+    float close = 0.0f;
+    bool door_closed_sound_played = false;
+
     static constexpr float ALIGN = 0.15f;
     static constexpr float OPEN = 1.1f;
     static constexpr float GET_IN = 0.6f;
@@ -160,11 +166,21 @@ struct CarEntry {
         if (!jacked) return 0.0f;
         return right ? 2.8f : 2.3f;
     }
-    float total() const { return pull_start() + pull_duration() + GET_IN; }
+    float getin_start() const { return pull_start() + pull_duration(); }
+    float close_start() const { return getin_start() + getin; }
+    float total() const { return close_start() + close; }
 
     float door_angle() const {
         float open_start = approach + ALIGN;
-        return std::clamp((time - open_start) / OPEN, 0.0f, 1.0f);
+        if (time < open_start) {
+            return 0.0f;
+        } else if (time < open_start + OPEN) {
+            return std::clamp((time - open_start) / OPEN, 0.0f, 1.0f);
+        } else if (time < close_start() || close <= 0.0f) {
+            return 1.0f;
+        } else {
+            return std::clamp(1.0f - (time - close_start()) / close, 0.0f, 1.0f);
+        }
     }
 
     bool remove_driver() {
@@ -185,18 +201,34 @@ struct CarEntry {
             return {right ? "car_open_r" : "car_open_l", t - approach - ALIGN};
         } else if (t < pull_start() + pull_duration()) {
             return {right ? "pullout_r" : "pullout", t - pull_start()};
+        } else if (t < close_start() || close <= 0.0f) {
+            return {right ? "car_getin_r" : "car_getin_l", t - getin_start()};
         } else {
-            return {right ? "car_getin_r" : "car_getin_l", t - pull_start() - pull_duration()};
+            return {right ? "car_close_r" : "car_close_l", t - close_start()};
         }
     }
 
     Vec3 feet() const {
-        float k = (time < approach && approach > 0.0f) ? std::clamp(time / approach, 0.0f, 1.0f) : 1.0f;
-        if (time >= approach) return door;
+        if (time < approach) {
+            float k = (approach > 0.0f) ? std::clamp(time / approach, 0.0f, 1.0f) : 1.0f;
+            return Vec3{
+                start.x + (door.x - start.x) * k,
+                start.y + (door.y - start.y) * k,
+                start.z + (door.z - start.z) * k
+            };
+        }
+        if (!has_seat || time < getin_start()) {
+            return door;
+        }
+        if (time >= close_start()) {
+            return seat;
+        }
+        float k = (getin > 0.0f) ? std::clamp((time - getin_start()) / getin, 0.0f, 1.0f) : 1.0f;
+        float s = k * k * (3.0f - 2.0f * k);
         return Vec3{
-            start.x + (door.x - start.x) * k,
-            start.y + (door.y - start.y) * k,
-            start.z + (door.z - start.z) * k
+            door.x + (seat.x - door.x) * s,
+            door.y + (seat.y - door.y) * s,
+            door.z + (seat.z - door.z) * s
         };
     }
 
@@ -206,7 +238,8 @@ struct CarEntry {
         Vec3 start,
         const Phys& phys,
         const World& world,
-        bool jacked = false
+        bool jacked = false,
+        const Cj* cj = nullptr
     );
 };
 

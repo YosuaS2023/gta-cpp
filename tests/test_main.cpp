@@ -1777,6 +1777,7 @@ int main() {
                     assert(real_cj->clips.contains("car_getout_l"));
                     assert(real_cj->clips.contains("car_close_out_l"));
                     assert(real_cj->clips.contains("pullout"));
+                    assert(real_cj->clips.contains("car_close_l"));
                     std::cout << "  ✓ Authentic CJ loaded vehicle entry clips ("
                               << real_cj->clips.size() << " total clips)\n";
                     break;

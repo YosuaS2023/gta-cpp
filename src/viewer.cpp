@@ -395,7 +395,7 @@ int run_viewer(World& world) {
                     bool is_bike = (def.vehicle_type == "bike" || def.vehicle_type == "bmx" || def.vehicle_type == "quad");
                     std::optional<CarEntry> entry;
                     if (!is_bike && cj) {
-                        entry = CarEntry::create(*best_car, car, walker.feet, phys, world, false);
+                        entry = CarEntry::create(*best_car, car, walker.feet, phys, world, false, cj ? &*cj : nullptr);
                     }
                     if (!is_bike && cj && !entry.has_value()) {
                         hud.message("MOVE CLOSER TO A CLEAR CAR DOOR");
@@ -604,46 +604,65 @@ int run_viewer(World& world) {
                 } else if (dt > 0.0f) {
                     auto& car = veh_mgr.cars[e.car];
                     auto door_opt = Car::door_for(car, e.right, phys, world);
-                    if (door_opt.has_value()) {
-                        Vec3 door = *door_opt;
-                        float previous_time = e.time;
-                        e.door = door;
-                        e.time += dt;
+                    Vec3 door = door_opt.value_or(e.door);
+                    float previous_time = e.time;
+                    e.door = door;
+                    e.time += dt;
 
-                        if (previous_time < e.approach + CarEntry::ALIGN && e.time >= e.approach + CarEntry::ALIGN) {
-                            audio.play_at(Sfx::DoorOpen, door, cam_pos, 25.0f, 0.8f);
-                        }
+                    // Dynamically refresh seat target coordinates as car responds
+                    Mat4 m = car.matrix();
+                    Vec3 s = car.model.seat;
+                    float lift = cj ? cj->lift_height() : 0.95f;
+                    e.seat = Vec3{
+                        m.m[12] + m.m[0] * s.x + m.m[4] * s.y + m.m[8] * s.z,
+                        m.m[13] + m.m[1] * s.x + m.m[5] * s.y + m.m[9] * s.z,
+                        m.m[14] + m.m[2] * s.x + m.m[6] * s.y + m.m[10] * s.z - lift
+                    };
+                    e.has_seat = true;
 
-                        car.door_angles[e.right ? 1 : 0] = e.door_angle();
+                    if (previous_time < e.approach + CarEntry::ALIGN && e.time >= e.approach + CarEntry::ALIGN) {
+                        audio.play_at(Sfx::DoorOpen, door, cam_pos, 25.0f, 0.8f);
+                    }
 
-                        walker.feet = e.feet();
-                        walker.velocity = {0.0f, 0.0f};
-                        walker.vz = 0.0f;
-                        walker.grounded = true;
+                    if (e.jacked && previous_time < e.pull_start() && e.time >= e.pull_start()) {
+                        audio.play_at(Sfx::Punch, door, cam_pos, 22.0f, 0.9f);
+                    }
 
-                        if (cj) {
-                            auto [clip_name, clip_t] = e.clip();
-                            float h = (clip_name == "walk") ? std::atan2(door.y - e.start.y, door.x - e.start.x) : car.yaw;
-                            cj->car_entry_pose(clip_name, h, clip_t, dt);
-                        }
+                    car.door_angles[e.right ? 1 : 0] = e.door_angle();
 
-                        if (e.time >= e.total()) {
+                    walker.feet = e.feet();
+                    walker.velocity = {0.0f, 0.0f};
+                    walker.vz = 0.0f;
+                    walker.grounded = true;
+
+                    if (cj) {
+                        auto [clip_name, clip_t] = e.clip();
+                        float h = (clip_name == "walk") ? std::atan2(door.y - e.start.y, door.x - e.start.x) : car.yaw;
+                        cj->car_entry_pose(clip_name, h, clip_t, dt);
+                    }
+
+                    float latch_time = e.close_start() + e.close * 0.75f;
+                    if (!e.door_closed_sound_played && previous_time < latch_time && e.time >= latch_time) {
+                        e.door_closed_sound_played = true;
+                        audio.play_at(Sfx::DoorClose, door, cam_pos, 25.0f, 0.8f);
+                    }
+
+                    if (e.time >= e.total()) {
+                        if (!e.door_closed_sound_played) {
+                            e.door_closed_sound_played = true;
                             audio.play_at(Sfx::DoorClose, door, cam_pos, 25.0f, 0.8f);
-                            car.door_angles[e.right ? 1 : 0] = 0.0f;
-                            size_t i = e.car;
-                            entering = std::nullopt;
-                            driving_car = i;
-                            walking_mode = false;
-                            cam_yaw = car.yaw;
-                            if (cj) cj->snap_sit(car.yaw);
-                            int32_t model_id = veh_mgr.defs[car.def_index].id;
-                            audio.set_vehicle(model_id);
-                            last_car_hp = car.health;
-                            hud.message("W / S ACCELERATE / BRAKE   A / D STEER   SPACE HANDBRAKE   F EXIT");
                         }
-                    } else {
+                        car.door_angles[e.right ? 1 : 0] = 0.0f;
+                        size_t i = e.car;
                         entering = std::nullopt;
-                        hud.message("CAR DOOR BLOCKED");
+                        driving_car = i;
+                        walking_mode = false;
+                        cam_yaw = car.yaw;
+                        if (cj) cj->snap_sit(car.yaw);
+                        int32_t model_id = veh_mgr.defs[car.def_index].id;
+                        audio.set_vehicle(model_id);
+                        last_car_hp = car.health;
+                        hud.message("W / S ACCELERATE / BRAKE   A / D STEER   SPACE HANDBRAKE   F EXIT");
                     }
                 }
             }

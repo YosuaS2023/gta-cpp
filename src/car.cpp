@@ -1885,7 +1885,8 @@ std::optional<CarEntry> CarEntry::create(
     Vec3 start,
     const Phys& phys,
     const World& world,
-    bool jacked
+    bool jacked,
+    const Cj* cj
 ) {
     Mat4 m = car.matrix();
     Vec2 delta{start.x - car.pos.x, start.y - car.pos.y};
@@ -1894,6 +1895,7 @@ std::optional<CarEntry> CarEntry::create(
     if (!door) return std::nullopt;
     float d = distance(start, *door);
     if (d > 2.8f) return std::nullopt;
+
     CarEntry e;
     e.car = i;
     e.time = 0.0f;
@@ -1903,6 +1905,25 @@ std::optional<CarEntry> CarEntry::create(
     e.right = right;
     e.jacked = jacked;
     e.driver_removed = false;
+
+    std::string_view getin_key = right ? "car_getin_r" : "car_getin_l";
+    std::string_view close_key = right ? "car_close_r" : "car_close_l";
+    if (cj) {
+        e.getin = cj->car_clip_duration(getin_key).value_or(1.0f);
+        e.close = cj->car_clip_duration(close_key).value_or(0.6f);
+    } else {
+        e.getin = 1.0f;
+        e.close = 0.6f;
+    }
+
+    Vec3 s = car.model.seat;
+    float lift = cj ? cj->lift_height() : 0.95f;
+    e.seat = Vec3{
+        m.m[12] + m.m[0] * s.x + m.m[4] * s.y + m.m[8] * s.z,
+        m.m[13] + m.m[1] * s.x + m.m[5] * s.y + m.m[9] * s.z,
+        m.m[14] + m.m[2] * s.x + m.m[6] * s.y + m.m[10] * s.z - lift
+    };
+    e.has_seat = true;
     return e;
 }
 
