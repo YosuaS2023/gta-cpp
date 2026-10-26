@@ -566,11 +566,14 @@ Vec3 Phys::push_sphere(const World& world, Vec3 p, float r) const {
 }
 
 float Phys::camera_distance(const World& world, Vec3 pivot, Vec3 direction, float wanted) const {
+    Vec3 mid = add(pivot, mul(direction, wanted * 0.5f));
+    auto candidates = body_candidates(world, mid, wanted * 0.5f + 1.0f);
+
     int count = static_cast<int>(std::ceil(wanted / 0.1f));
     for (int i = 1; i <= count; ++i) {
         float distance = std::min(static_cast<float>(i) * 0.1f, wanted);
         Vec3 p = add(pivot, mul(direction, distance));
-        Vec3 correction = sub(push_sphere(world, p, 0.22f), p);
+        Vec3 correction = sub(push_sphere_candidates(candidates, p, 0.22f), p);
         if (dot(correction, correction) > 0.00001f) {
             return std::max(0.3f, distance - 0.2f);
         }

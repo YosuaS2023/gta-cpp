@@ -1144,6 +1144,7 @@ int run_viewer(World& world) {
                                     (car.current_gear == 4) ? "4" :
                                     (car.current_gear == 5) ? "5" : "6";
                 const char* lt_str = car.headlights_active ? (car.manual_lights ? "LIGHTS:ON" : "LIGHTS:AUTO") : (car.manual_lights ? "LIGHTS:OFF" : "LIGHTS:DAY");
+                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs] [%hs%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive", lt_str, car.brake_lights_active ? " BRAKE" : "");
             } else if (entering.has_value()) {
                 swprintf_s(mode_str, L"ENTER CAR: %hs", cj ? cj->clip.c_str() : "entering");
             } else if (exiting.has_value()) {
