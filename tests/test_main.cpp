@@ -28,11 +28,14 @@
 #include "sa/traffic.hpp"
 #include "sa/police.hpp"
 #include "sa/population.hpp"
+#include "sa/vegetation.hpp"
+#include "sa/game_paths.hpp"
 #include <iostream>
 #include <fstream>
 #include <cassert>
 #include <cstring>
 #include <cmath>
+#include <unordered_set>
 
 static void u32_at(std::vector<uint8_t>& d, size_t o, uint32_t v) {
     std::memcpy(&d[o], &v, 4);
@@ -2018,6 +2021,139 @@ int main() {
         assert(settled_car.settled);
 
         std::cout << "  ✓ Vehicle Model Cache & Distant Traffic Despawning Pipeline passed\n";
+    }
+
+    {
+        std::cout << "[Test 33] Procedural Vegetation, Foliage Detection, and Path Clearance...\n";
+
+        // Unit tests: foliage name prefix checks
+        assert(sa::is_foliage("groveplant_gen_tallgrsnew"));
+        assert(sa::is_foliage("veg_procgrasspatch"));
+        assert(sa::is_foliage("tree_hipoly01"));
+        assert(sa::is_foliage("genveg_bush12"));
+        assert(sa::is_foliage("sm_bush01"));
+        assert(sa::is_foliage("sjmpalm02"));
+        assert(!sa::is_foliage("infernus"));
+        assert(!sa::is_foliage("cj_ped"));
+        assert(!sa::is_foliage("building_wall"));
+
+        // Unit tests: source model and scaling factors
+        assert(sa::source_model("groveplant_gen_tallgrsnew") == std::make_pair(std::string_view("gen_tallgrsnew"), 0.08f));
+        assert(sa::source_model("groveplant_veg_procgrasspatch") == std::make_pair(std::string_view("veg_procgrasspatch"), 0.13f));
+        assert(sa::source_model("groveplant_genveg_bush12") == std::make_pair(std::string_view("genveg_bush12"), 0.35f));
+        assert(sa::source_model("groveplant_genveg_bush19") == std::make_pair(std::string_view("genveg_bush19"), 0.27f));
+        assert(sa::source_model("groveplant_new_bushsm") == std::make_pair(std::string_view("new_bushsm"), 0.40f));
+        assert(sa::source_model("groveplant_genveg_bush10") == std::make_pair(std::string_view("genveg_bush10"), 0.45f));
+        assert(sa::source_model("groveplant_procweegrs") == std::make_pair(std::string_view("procweegrs"), 0.40f));
+        assert(sa::source_model("groveplant_other") == std::make_pair(std::string_view("other"), 0.65f));
+        assert(sa::source_model("unrelated_model") == std::make_pair(std::string_view("unrelated_model"), 1.0f));
+
+        // Unit tests: grass / soil material classification
+        for (uint8_t m = 9; m <= 16; ++m) assert(sa::is_grass_surface(m));
+        for (uint8_t m = 19; m <= 20; ++m) assert(sa::is_grass_surface(m));
+        for (uint8_t m = 22; m <= 23; ++m) assert(sa::is_grass_surface(m));
+        assert(sa::is_grass_surface(120));
+        assert(sa::is_grass_surface(122));
+        assert(sa::is_grass_surface(125));
+        for (uint8_t m = 146; m <= 153; ++m) assert(sa::is_grass_surface(m));
+        assert(sa::is_grass_surface(160));
+        assert(!sa::is_grass_surface(0));   // Tarmac
+        assert(!sa::is_grass_surface(1));   // Concrete
+        assert(!sa::is_grass_surface(50));  // Metal
+
+        // Unit tests: deterministic coordinate hashing
+        uint32_t h1 = sa::hash_coords(1120, -780);
+        uint32_t h2 = sa::hash_coords(1120, -780);
+        uint32_t h3 = sa::hash_coords(1121, -780);
+        assert(h1 == h2);
+        assert(h1 != h3);
+        (void)h1; (void)h2; (void)h3;
+
+        // Unit tests: 2D segment distance
+        float d_seg1 = sa::segment_distance_2d({0.0f, 5.0f, 0.0f}, {-10.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f});
+        assert(std::abs(d_seg1 - 5.0f) < 1e-4f);
+        float d_seg2 = sa::segment_distance_2d({15.0f, 0.0f, 0.0f}, {-10.0f, 0.0f, 0.0f}, {10.0f, 0.0f, 0.0f});
+        assert(std::abs(d_seg2 - 5.0f) < 1e-4f);
+        (void)d_seg1; (void)d_seg2;
+
+        // Unit tests: path clearance with pedestrian and vehicular road nodes
+        sa::Paths test_paths;
+        sa::Node n0;
+        n0.pos = {100.0f, 100.0f, 10.0f};
+        n0.pedestrian = true;
+        n0.width = 1.0f;
+        sa::Edge e0;
+        e0.target = 1;
+        n0.edges.push_back(e0);
+
+        sa::Node n1;
+        n1.pos = {120.0f, 100.0f, 10.0f};
+        n1.pedestrian = true;
+        n1.width = 1.0f;
+
+        test_paths.nodes.push_back(n0);
+        test_paths.nodes.push_back(n1);
+
+        // Point right in middle of sidewalk path: dist 0.5m < clearance (1.5 + 0.5 = 2.0m)
+        assert(!sa::path_clear(test_paths, {110.0f, 100.5f, 10.0f}, 0.5f));
+        // Point far from sidewalk path: dist 4.0m > clearance (2.0m)
+        assert(sa::path_clear(test_paths, {110.0f, 104.0f, 10.0f}, 0.5f));
+
+        // Unit tests: ENEX marker parsing
+        std::string_view sample_enex =
+            "enex\n"
+            "2495.0, -1685.0, 13.0, 0, 1.5, 2.0, 0, 2496.0, -1686.0, 13.0, 90.0, 0, 0, 0, \"CJ_HOUSE\"\n"
+            "end\n";
+        auto parsed_doors = sa::parse_enex(sample_enex);
+        assert(parsed_doors.size() == 1);
+        assert(std::abs(parsed_doors[0].pos.x - 2495.0f) < 1e-3f);
+        assert(std::abs(parsed_doors[0].pos.y + 1685.0f) < 1e-3f);
+        assert(parsed_doors[0].size.x >= 1.5f);
+        assert(parsed_doors[0].size.y >= 2.0f);
+        assert(parsed_doors[0].name == "CJ_HOUSE");
+
+        // Integration test with game assets (if available)
+        auto root = sa::find_game_root();
+        if (root) {
+            auto img_check = sa::resolve_path(*root, "models/gta3.img");
+            if (img_check && std::filesystem::exists(*img_check)) {
+                auto world = sa::World::load(*root);
+                if (world) {
+                    sa::Phys phys = sa::Phys::load(*world);
+                    sa::Paths paths = sa::Paths::load(*world);
+                    auto doors = sa::load_enex(*world);
+
+                    size_t before = world->insts.size();
+                    size_t count = sa::populate_vegetation(*world, phys, paths, doors);
+                    assert(count >= 75 && count <= 180);
+                    assert(world->insts.size() == before + count);
+
+                    size_t trees = 0;
+                    std::unordered_set<size_t> defs;
+                    for (size_t i = before; i < world->insts.size(); ++i) {
+                        const auto& inst = world->insts[i];
+                        assert(inst.area == 0);
+                        assert(!inst.lod.has_value());
+                        auto g = phys.ground_contact(*world, sa::Vec3{inst.pos.x, inst.pos.y, 19.0f}, 9.0f);
+                        assert(g.has_value());
+                        assert(sa::is_grass_surface(g->material) && g->normal.z > 0.95f);
+                        assert(sa::path_clear(paths, sa::Vec3{inst.pos.x, inst.pos.y, g->height}, 0.35f));
+                        if (!world->defs[inst.def].model.starts_with("groveplant_")) {
+                            ++trees;
+                        }
+                        defs.insert(inst.def);
+                    }
+                    assert(trees >= 1 && trees <= 5);
+                    (void)count;
+                    (void)trees;
+
+                    sa::Phys rebuilt = sa::Phys::load(*world);
+                    assert(rebuilt.ground(*world, sa::Vec3{2495.0f, -1685.0f, 18.0f}, 10.0f).has_value());
+                }
+            }
+        }
+
+        std::cout << "  ✓ Procedural Vegetation, Foliage Detection, and Path Clearance passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

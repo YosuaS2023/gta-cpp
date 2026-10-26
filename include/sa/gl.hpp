@@ -20,6 +20,7 @@ public:
 
     uint32_t texture(const Image& img);
     uint32_t model(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night = false);
+    uint32_t foliage_model(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night = false);
     uint32_t vehicle_model(const Model& m, const std::vector<std::vector<uint32_t>>& tex);
     void free_model(uint32_t h);
     void free_texture(uint32_t h);

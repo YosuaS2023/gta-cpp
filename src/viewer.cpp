@@ -19,6 +19,7 @@
 #include "sa/traffic.hpp"
 #include "sa/police.hpp"
 #include "sa/population.hpp"
+#include "sa/vegetation.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -213,6 +214,20 @@ int run_viewer(World& world) {
     std::cout << "[+] Population ready: " << population.models.size() << " pedestrian models, "
               << population.paths.nodes.size() << " navigation nodes, "
               << population.paths.crossings.size() << " zebra crossings\n";
+
+    std::cout << "[VEGETATION] Procedural Grove landscaping and foliage scattering...\n";
+    auto doors = load_enex(world);
+    size_t new_plants = populate_vegetation(world, phys, population.paths, doors);
+    if (new_plants > 0) {
+        phys = Phys::load(world);
+        float detail = streamer.dist_scale;
+        float lod_far_val = streamer.lod_far;
+        uint32_t hour = streamer.hour;
+        streamer = Streamer(world);
+        streamer.dist_scale = detail;
+        streamer.lod_far = lod_far_val;
+        streamer.hour = hour;
+    }
 
     std::cout << "[POLICE] Initializing wanted system and law enforcement pursuit AI...\n";
     Police police;

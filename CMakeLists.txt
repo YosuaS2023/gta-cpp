@@ -49,6 +49,7 @@ add_library(sa_core STATIC
     src/traffic.cpp
     src/police.cpp
     src/population.cpp
+    src/vegetation.cpp
 )
 
 target_include_directories(sa_core PUBLIC

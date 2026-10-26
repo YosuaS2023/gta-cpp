@@ -1,4 +1,5 @@
 #include "sa/stream.hpp"
+#include "sa/vegetation.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -86,7 +87,8 @@ void Streamer::load_def(World& world, GlGpu& gpu, size_t def) {
     if (def >= world.defs.size()) return;
     const auto& d = world.defs[def];
 
-    std::string filename = d.model + ".dff";
+    auto [source, scale] = source_model(d.model);
+    std::string filename = std::string(source) + ".dff";
     auto data = world.read_file(filename);
     if (!data) {
         slots[def] = ModelSlot{SlotState::Failed, 0, 0, Vec3{0, 0, 0}, 0.0f};
@@ -101,6 +103,16 @@ void Streamer::load_def(World& world, GlGpu& gpu, size_t def) {
         return;
     }
 
+    if (scale != 1.0f) {
+        for (auto& g : model->geoms) {
+            for (auto& p : g.pos) {
+                p.x *= scale;
+                p.y *= scale;
+                p.z *= scale;
+            }
+        }
+    }
+
     std::vector<std::vector<uint32_t>> tex(model->geoms.size());
     for (size_t gi = 0; gi < model->geoms.size(); ++gi) {
         const auto& g = model->geoms[gi];
@@ -113,7 +125,8 @@ void Streamer::load_def(World& world, GlGpu& gpu, size_t def) {
     }
 
     auto [center, radius] = model->bounds();
-    uint32_t handle = gpu.model(*model, tex, false);
+    bool foliage = is_foliage(d.model);
+    uint32_t handle = foliage ? gpu.foliage_model(*model, tex, false) : gpu.model(*model, tex, false);
     uint32_t night_handle = 0;
 
     bool has_night = false;
@@ -121,7 +134,7 @@ void Streamer::load_def(World& world, GlGpu& gpu, size_t def) {
         if (!g.night.empty()) { has_night = true; break; }
     }
     if (has_night) {
-        night_handle = gpu.model(*model, tex, true);
+        night_handle = foliage ? gpu.foliage_model(*model, tex, true) : gpu.model(*model, tex, true);
     }
 
     slots[def] = ModelSlot{SlotState::Loaded, handle, night_handle, center, radius};

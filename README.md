@@ -28,6 +28,11 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Vehicle Audio Config** | `include/sa/vehaudio.hpp`, `src/vehaudio.cpp` | `vehaudio.rs` | 232 vehicle audio definitions, dummy/player sound banks, engine pitch, and horn sound IDs |
 | **Audio Engine & Mixer** | `include/sa/audio.hpp`, `src/audio.cpp` | `audio.rs` | `PakFiles.dat` and `BankLkup.dat` streaming, Win32 `waveOut` 44.1 kHz PCM mixer, dynamic RPM pitch, horn, skid screeches, crash SFX, and footsteps |
 | **Weapons & Combat** | `include/sa/combat.hpp`, `src/combat.cpp` | `combat.rs` | `weapon.dat` and `default.ide` weap parser, inventory slots, magazine/ammo reload, hitscan shooting, muzzle flashes, tracers, vehicle damage, and explosions |
+| **Paths & Navigation** | `include/sa/paths.hpp`, `src/paths.cpp` | `paths.rs` | 64-area navigation graph (nodes.dat), traffic lanes, zebra crossings, A* waypoints, and police spawn locators |
+| **Pedestrian Avoidance** | `include/sa/ped_avoid.hpp`, `src/ped_avoid.cpp` | `ped_avoid.rs` | 3-stage predictive trajectory stepping, vehicle avoidance, and collision deflection |
+| **Police & Wanted System** | `include/sa/police.hpp`, `src/police.cpp` | `police.rs` | Authentic GTA SA 6-star wanted levels, pursuit cruiser dispatch, ramming AI, and arrest sequences |
+| **Ambient Population & Traffic** | `include/sa/population.hpp`, `src/population.cpp` | `population.rs` | Ambient pedestrians, model cache, walking display lists, cargrp traffic spawner, and carjacking |
+| **Procedural Vegetation** | `include/sa/vegetation.hpp`, `src/vegetation.cpp` | `vegetation.rs` | Grove Street landscaping, DFF plant scaling, soil surface checks, ENEX door clearance, and foliage rendering |
 | **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls

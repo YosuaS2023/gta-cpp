@@ -158,11 +158,15 @@ uint32_t GlGpu::texture(const Image& img) {
     return t;
 }
 
-uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night) {
+static uint32_t build_lit(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night, bool foliage, uint32_t white_tex) {
     uint32_t list = glGenLists(1);
     if (list == 0) return 0;
 
     glNewList(list, GL_COMPILE);
+    if (foliage) {
+        glShadeModel(GL_SMOOTH);
+        glAlphaFunc(GL_GREATER, 0.3f);
+    }
     Vec3 sun{0.45f, 0.35f, 0.82f};
 
     for (size_t gi = 0; gi < m.geoms.size(); ++gi) {
@@ -174,7 +178,7 @@ uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& 
             if (part.empty()) continue;
 
             const auto& mat = g.materials[mi];
-            uint32_t t = (mi < gt.size() && gt[mi] != 0) ? gt[mi] : m_white;
+            uint32_t t = (mi < gt.size() && gt[mi] != 0) ? gt[mi] : white_tex;
             glBindTexture(GL_TEXTURE_2D, t);
 
             glBegin(GL_TRIANGLES);
@@ -212,8 +216,20 @@ uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& 
         }
     }
 
+    if (foliage) {
+        glShadeModel(GL_FLAT);
+        glAlphaFunc(GL_GREATER, 0.4f);
+    }
     glEndList();
     return list;
+}
+
+uint32_t GlGpu::model(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night) {
+    return build_lit(m, tex, night, false, m_white);
+}
+
+uint32_t GlGpu::foliage_model(const Model& m, const std::vector<std::vector<uint32_t>>& tex, bool night) {
+    return build_lit(m, tex, night, true, m_white);
 }
 
 static std::pair<std::array<float, 4>, std::array<float, 4>> vehicle_material_terms(Color4 color, const std::array<float, 3>& surface) {
