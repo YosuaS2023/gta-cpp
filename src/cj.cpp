@@ -838,6 +838,36 @@ std::optional<float> Cj::car_clip_duration(std::string_view key) const {
     return std::nullopt;
 }
 
+std::optional<std::vector<std::pair<float, std::array<Vec3, 2>>>> Cj::climb_collision_track(std::string_view key) const {
+    auto it = clips.find(std::string(key));
+    if (it == clips.end()) return std::nullopt;
+    if (parts.empty()) return std::nullopt;
+    const auto& anim = it->second;
+    const auto& ped = parts[0].ped;
+    float d = anim.duration();
+    std::vector<std::pair<float, std::array<Vec3, 2>>> result;
+    result.reserve(121);
+    for (int i = 0; i <= 120; ++i) {
+        float time_val = d * static_cast<float>(i) / 120.0f;
+        auto chest_mat = ped.bone_matrix(4, std::make_pair(&anim, time_val));
+        auto head_mat = ped.bone_matrix(5, std::make_pair(&anim, time_val));
+        if (!chest_mat || !head_mat) return std::nullopt;
+        Vec3 chest_pos{chest_mat->m[12], chest_mat->m[13], chest_mat->m[14]};
+        Vec3 head_pos{head_mat->m[12], head_mat->m[13], head_mat->m[14]};
+        result.push_back({time_val, {chest_pos, head_pos}});
+    }
+    return result;
+}
+
+void Cj::climb_pose(std::string_view key, float h, float time, float dt) {
+    car_entry_pose(key, h, time, dt);
+    if (key == "ledge_finish") {
+        blend_from = std::nullopt;
+        hand_blend_from = std::nullopt;
+        blend_t = MOVE_BLEND_TIME;
+    }
+}
+
 void Cj::driving_pose(const Car& car, float gas, float skill, float dt) {
     aim_overlay = std::nullopt;
     recoil_timer = 0.0f;

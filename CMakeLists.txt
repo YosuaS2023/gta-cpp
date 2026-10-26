@@ -52,6 +52,8 @@ add_library(sa_core STATIC
     src/vegetation.cpp
     src/gxt.cpp
     src/breakables.cpp
+    src/pickups.cpp
+    src/climb.cpp
 )
 
 target_include_directories(sa_core PUBLIC

@@ -84,6 +84,8 @@ public:
     void car_exit_pose(std::string_view key, float heading, float time, float dt);
     std::optional<float> car_clip_duration(std::string_view key) const;
     float lift_height() const { return lift; }
+    std::optional<std::vector<std::pair<float, std::array<Vec3, 2>>>> climb_collision_track(std::string_view key) const;
+    void climb_pose(std::string_view key, float heading, float time, float dt);
     void driving_pose(const Car& car, float gas, float skill, float dt);
     std::optional<Animation> driving_animation() const;
 

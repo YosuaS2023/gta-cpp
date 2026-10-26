@@ -22,6 +22,8 @@
 #include "sa/vegetation.hpp"
 #include "sa/gxt.hpp"
 #include "sa/breakables.hpp"
+#include "sa/pickups.hpp"
+#include "sa/climb.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -240,6 +242,11 @@ int run_viewer(World& world) {
 
     std::cout << "[BREAKABLES] Loading breakable street furniture from object.dat...\n";
     Breakables breakables = Breakables::load(world, phys);
+
+    std::cout << "[PICKUPS] Loading main.scm pickups and weapon placements...\n";
+    Pickups pickups = Pickups::load(world, gpu);
+
+    std::optional<Climb> climbing = std::nullopt;
 
     std::vector<bool> traffic_light_defs(world.defs.size(), false);
     for (size_t i = 0; i < world.defs.size(); ++i) {
@@ -811,6 +818,13 @@ int run_viewer(World& world) {
                 static float s_swim_sound_distance = 0.0f;
                 bool underwater = false;
 
+                struct ClimbPoseInfo {
+                    std::string_view key;
+                    float time = 0.0f;
+                    float heading = 0.0f;
+                };
+                std::optional<ClimbPoseInfo> climb_pose = std::nullopt;
+
                 if (water_surface.has_value()) {
                     float z = *water_surface;
                     float vertical = 0.0f;
@@ -839,18 +853,44 @@ int run_viewer(World& world) {
                     walker.swimming = false;
 
                     bool jump = false;
-                    if (cj) {
-                        if (pressed && cj->request_jump(walker.grounded)) {
-                            walker.crouched = false;
+                    if (pressed && walker.grounded && !climbing.has_value() && cj) {
+                        if (auto pull = cj->car_clip_duration("climb_pull")) {
+                            if (auto stand = cj->car_clip_duration("climb_stand")) {
+                                climbing = Climb::detect_native(phys, world, walker.feet, cj->heading, *cj);
+                                if (!climbing.has_value()) {
+                                    climbing = Climb::detect(phys, world, walker.feet, cj->heading, *pull, *stand);
+                                }
+                                if (climbing.has_value()) {
+                                    cj->reset_pose();
+                                }
+                            }
                         }
-                        jump = cj->take_jump_launch(walker.grounded, dt);
-                    } else {
-                        jump = pressed;
                     }
-                    walker.step(phys, world, wish, jump, dt);
+
+                    if (climbing.has_value()) {
+                        bool done = climbing->step(phys, world, walker, dt);
+                        auto [k, t] = climbing->pose();
+                        climb_pose = ClimbPoseInfo{k, t, climbing->heading};
+                        if (done) {
+                            climbing = std::nullopt;
+                        }
+                    } else {
+                        if (cj) {
+                            if (pressed && cj->request_jump(walker.grounded)) {
+                                walker.crouched = false;
+                            }
+                            jump = cj->take_jump_launch(walker.grounded, dt);
+                        } else {
+                            jump = pressed;
+                        }
+                        walker.step(phys, world, wish, jump, dt);
+                    }
                 }
 
                 hud.swimming = walker.swimming;
+                if (walker.swimming || was_entering) {
+                    climbing = std::nullopt;
+                }
 
                 if (cj) {
                     std::string previous_clip = cj->clip;
@@ -858,13 +898,17 @@ int run_viewer(World& world) {
 
                     cj->update(walker.velocity, dt);
 
-                    bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && !walker.swimming;
-                    if ((aiming || firing) && !walker.swimming) {
-                        cj->aim_pitch = cam_pitch;
-                        cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
-                        cj->heading = cam_yaw;
+                    if (climb_pose.has_value()) {
+                        cj->climb_pose(climb_pose->key, climb_pose->heading, climb_pose->time, dt);
                     } else {
-                        cj->movement_pose_with_depth(walker.crouched, !walker.grounded, walker.swimming, underwater, dt);
+                        bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && !walker.swimming;
+                        if ((aiming || firing) && !walker.swimming) {
+                            cj->aim_pitch = cam_pitch;
+                            cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
+                            cj->heading = cam_yaw;
+                        } else {
+                            cj->movement_pose_with_depth(walker.crouched, !walker.grounded, walker.swimming, underwater, dt);
+                        }
                     }
 
                     size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
@@ -1152,6 +1196,30 @@ int run_viewer(World& world) {
 
         breakables.update(world, player_at, dt);
 
+        if (!driving_car.has_value()) {
+            for (const auto& got : pickups.update(player_at, dt)) {
+                audio.play(got.type == PickupType::Money ? Sfx::Money : Sfx::Pickup, 0.6f);
+                if (got.type == PickupType::Health) {
+                    hud.health = 100.0f;
+                    hud.message("HEALTH");
+                } else if (got.type == PickupType::Armour) {
+                    hud.armour = 100.0f;
+                    hud.message("BODY ARMOUR");
+                } else if (got.type == PickupType::Bribe) {
+                    if (auto ev = police.lose_star()) {
+                        hud.message("BRIBE - WANTED LEVEL " + std::to_string(ev->stars));
+                    }
+                } else if (got.type == PickupType::Weapon) {
+                    if (auto name = combat.give(got.model_id, got.ammo)) {
+                        hud.message(*name);
+                    }
+                } else if (got.type == PickupType::Money) {
+                    hud.money += got.money;
+                    hud.message("+$" + std::to_string(got.money));
+                }
+            }
+        }
+
         // Despawn distant traffic, destroyed vehicles, and abandoned cars to continuously maintain ambient traffic flow
         veh_mgr.despawn_distant(player_at, driving_car, entering, exiting, 200.0f);
 
@@ -1213,9 +1281,11 @@ int run_viewer(World& world) {
         }
 
         for (const auto& [loot_pos, money, weapon_id] : population.take_dead_loot()) {
-            hud.money += money;
             if (money > 0) {
-                hud.message("+$" + std::to_string(money));
+                pickups.drop_money(loot_pos, money);
+            }
+            if (weapon_id.has_value() && *weapon_id == 346) {
+                pickups.drop_ped_gun(loot_pos);
             }
         }
 
@@ -1295,6 +1365,14 @@ int run_viewer(World& world) {
             glLoadMatrixf(view_mat.data());
             float breakable_ambient = (sky.ambient.x + sky.ambient.y + sky.ambient.z) / 3.0f;
             breakables.draw(world, streamer, breakable_ambient);
+        }
+
+        {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            pickups.draw(cam_pos);
         }
 
         {

@@ -31,6 +31,8 @@
 #include "sa/vegetation.hpp"
 #include "sa/gxt.hpp"
 #include "sa/breakables.hpp"
+#include "sa/pickups.hpp"
+#include "sa/climb.hpp"
 #include "sa/game_paths.hpp"
 #include <iostream>
 #include <fstream>
@@ -2414,6 +2416,199 @@ int main() {
         }
 
         std::cout << "  ✓ object.dat parsing, narrow SAT 3D contact, bumper impacts, and debris lifecycle passed\n";
+    }
+
+    // =========================================================================
+    // Test 36: Script Pickups, SCM Parser, Drop Spawner, and Touch Collection
+    // =========================================================================
+    {
+        std::cout << "[Test 36] Script Pickups, SCM Parser, and Touch Collection...\n";
+
+        sa::Pickups p;
+        p.drop_money({0.0f, 0.0f, 0.0f}, 17);
+        assert(p.update({0.0f, 0.0f, 0.0f}, 0.0f).empty()); // dt <= 0 returns empty
+
+        auto got = p.update({0.0f, 0.0f, 0.0f}, 0.1f);
+        assert(got.size() == 1);
+        assert(got[0] == (sa::Collected{.type = sa::PickupType::Money, .money = 17}));
+        assert(p.update({0.0f, 0.0f, 0.0f}, 0.1f).empty());
+        assert(p.list.empty());
+
+        for (int i = 0; i < 100; ++i) {
+            p.drop_money({static_cast<float>(i), 0.0f, 0.0f}, 1);
+        }
+        assert(p.list.size() == 64); // Bounded to 64 money pickups max
+        p.drop_money({std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}, 1);
+        assert(p.list.size() == 64); // Invalid NaN rejected
+
+        p.drop_ped_gun({2.0f, 3.0f, 0.0f});
+        assert(p.update({0.0f, 0.0f, 0.0f}, 0.1f).empty()); // Too far
+        auto got_gun = p.update({2.0f, 3.0f, 0.0f}, 0.1f);
+        assert(got_gun.size() == 1);
+        assert(got_gun[0] == (sa::Collected{.type = sa::PickupType::Weapon, .model_id = 346, .ammo = 17}));
+        assert(p.update({2.0f, 3.0f, 0.0f}, 0.1f).empty());
+
+        // Authentic main.scm test (if available)
+        auto root = sa::find_game_root();
+        if (root) {
+            auto scm_path = sa::resolve_path(*root, "data/script/main.scm");
+            if (scm_path && std::filesystem::exists(*scm_path)) {
+                std::ifstream f(*scm_path, std::ios::binary);
+                if (f.is_open()) {
+                    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                    auto names = sa::scm_models(d);
+                    assert(names.size() > 1 && names[1] == "info");
+
+                    auto parsed = sa::parse_scm(d);
+                    size_t health_count = 0, armour_count = 0, weapon_count = 0;
+                    for (const auto& item : parsed) {
+                        const auto& kind = std::get<0>(item);
+                        if (kind.type == sa::PickupType::Health) health_count++;
+                        else if (kind.type == sa::PickupType::Armour) armour_count++;
+                        else if (kind.type == sa::PickupType::Weapon) weapon_count++;
+                    }
+                    std::cout << "  pickups: " << parsed.size() << " total, health "
+                              << health_count << ", armour " << armour_count
+                              << ", weapons " << weapon_count << "\n";
+                    assert(health_count >= 5 && armour_count >= 20 && weapon_count >= 100);
+
+                    // Check authentic weapon pickup near Four Dragons on LV Strip (x ≈ 2021.9)
+                    bool found_strip_weapon = false;
+                    for (const auto& item : parsed) {
+                        const auto& kind = std::get<0>(item);
+                        const auto& pos = std::get<1>(item);
+                        if (kind.type == sa::PickupType::Weapon && kind.model_id == 356 && std::abs(pos.x - 2021.9f) < 1.0f) {
+                            found_strip_weapon = true;
+                            break;
+                        }
+                    }
+                    assert(found_strip_weapon);
+                }
+            }
+        }
+
+        std::cout << "  ✓ main.scm SCM parser, drop money/gun bounding, and touch collection passed\n";
+    }
+
+    // =========================================================================
+    // Test 37: Ledge Detection, Stand Probes, Native Climbing, and Capsule Clearance
+    // =========================================================================
+    {
+        std::cout << "[Test 37] Obstacle Mantling, Ledge Detection, and Capsule Clearance...\n";
+
+        // Multi-framerate sweep and step test
+        for (int fps : {30, 60, 120}) {
+            auto [world, phys] = make_phys_fixture();
+            phys.cols[0].boxes[1].max.z = 1.3f;
+            phys.cols[0].boxes[1].max.x = 8.0f;
+
+            sa::Walker w({2.3f, 0.0f, 0.0f});
+            w.grounded = true;
+
+            auto climb_opt = sa::Climb::detect(phys, world, w.feet, 0.0f, 0.8f, 0.6f);
+            assert(climb_opt.has_value());
+            auto climb = *climb_opt;
+
+            float dt = 1.0f / static_cast<float>(fps);
+            for (int step = 0; step < fps * 3; ++step) {
+                sa::Vec3 before = w.feet;
+                bool done = climb.step(phys, world, w, dt);
+                assert(sa::distance(before, w.feet) < 4.0f / static_cast<float>(fps) + 0.01f);
+                if (done) break;
+            }
+            assert(w.grounded && w.feet.x > 3.4f && std::abs(w.feet.z - 1.3f) < 0.001f);
+
+            // Wall too high (4m) rejects
+            phys.cols[0].boxes[1].max.z = 4.0f;
+            assert(!sa::Climb::detect(phys, world, {2.3f, 0.0f, 0.0f}, 0.0f, 0.8f, 0.6f).has_value());
+        }
+
+        // Thin wall, distant wall, blocked headroom, and ascending steps checks
+        {
+            auto [world, phys] = make_phys_fixture();
+            phys.cols[0].boxes[1].max.z = 1.3f;
+            assert(!sa::Climb::detect(phys, world, {2.3f, 0.0f, 0.0f}, 0.0f, 0.8f, 0.6f).has_value()); // thin wall
+            assert(!sa::Climb::detect(phys, world, {0.0f, 0.0f, 0.0f}, 0.0f, 0.8f, 0.6f).has_value()); // distant wall
+
+            phys.cols[0].boxes[1].max.x = 8.0f;
+            sa::ColBox roof{{1.5f, -2.0f, 2.4f}, {6.0f, 2.0f, 2.6f}, sa::Surface{}};
+            phys.cols[0].boxes.push_back(roof);
+            assert(!sa::Climb::detect(phys, world, {2.3f, 0.0f, 0.0f}, 0.0f, 0.8f, 0.6f).has_value()); // blocked headroom
+        }
+
+        // Newly blocked motion aborts before entering geometry
+        {
+            auto [world, phys] = make_phys_fixture();
+            phys.cols[0].boxes[1].max.z = 1.3f;
+            phys.cols[0].boxes[1].max.x = 8.0f;
+            sa::Walker w({2.3f, 0.0f, 0.0f});
+            w.grounded = true;
+            auto climb = *sa::Climb::detect(phys, world, w.feet, 0.0f, 0.8f, 0.6f);
+            while (climb.time < climb.rise + 0.12f) {
+                assert(!climb.step(phys, world, w, 0.02f));
+            }
+            sa::Vec3 before = w.feet;
+            sa::Vec3 blocked_at{before.x + 0.24f, before.y, before.z + 0.90f};
+            phys.cols[0].boxes.push_back(sa::ColBox{
+                {blocked_at.x - 0.08f, -0.5f, blocked_at.z - 0.06f},
+                {blocked_at.x + 0.08f, 0.5f, blocked_at.z + 0.06f},
+                sa::Surface{}
+            });
+            assert(climb.step(phys, world, w, 0.04f)); // blocked sweep cancels
+            assert(w.feet == before);
+            assert(!w.grounded);
+        }
+
+        // External displacement and swimming cancel without teleporting
+        {
+            auto [world, phys] = make_phys_fixture();
+            phys.cols[0].boxes[1].max.z = 1.3f;
+            phys.cols[0].boxes[1].max.x = 8.0f;
+            sa::Vec3 start{2.3f, 0.0f, 0.0f};
+            sa::Walker moved(start);
+            moved.grounded = true;
+            auto climb1 = *sa::Climb::detect(phys, world, start, 0.0f, 0.8f, 0.6f);
+            moved.feet.y = 0.25f;
+            sa::Vec3 moved_before = moved.feet;
+            assert(climb1.step(phys, world, moved, 0.02f));
+            assert(moved.feet == moved_before);
+
+            sa::Walker swimmer(start);
+            swimmer.grounded = true;
+            swimmer.swimming = true;
+            auto climb2 = *sa::Climb::detect(phys, world, start, 0.0f, 0.8f, 0.6f);
+            assert(climb2.step(phys, world, swimmer, 0.02f));
+            assert(swimmer.feet == start);
+            assert(swimmer.swimming);
+        }
+
+        // Authentic CJ native climb verification (if available)
+        auto root = sa::find_game_root();
+        if (root) {
+            sa::GlGpu gpu;
+            auto cj_opt = sa::Cj::load(*root, gpu);
+            if (cj_opt) {
+                auto& cj = *cj_opt;
+                for (float width : {0.7f, 5.0f}) {
+                    for (int fps : {30, 60, 120}) {
+                        auto [world, phys] = make_phys_fixture();
+                        phys.cols[0].boxes[1].max = {3.0f + width, 20.0f, 1.8f};
+                        sa::Walker w({2.6f, 0.0f, 0.0f});
+                        w.grounded = true;
+                        auto plan = sa::Climb::detect_native(phys, world, w.feet, 0.0f, cj);
+                        assert(plan.has_value());
+                        float dt = 1.0f / static_cast<float>(fps);
+                        for (int s = 0; s < fps * 3; ++s) {
+                            if (plan->step(phys, world, w, dt)) break;
+                        }
+                        assert(plan->native->done);
+                        assert(w.grounded && w.feet.z > 1.7f);
+                    }
+                }
+            }
+        }
+
+        std::cout << "  ✓ ledge detection, Stand probes, native CJ climb, and continuous body motion passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

@@ -35,6 +35,8 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Procedural Vegetation** | `include/sa/vegetation.hpp`, `src/vegetation.cpp` | `vegetation.rs` | Grove Street landscaping, DFF plant scaling, soil surface checks, ENEX door clearance, and foliage rendering |
 | **GXT & Navigation Zones** | `include/sa/gxt.hpp`, `src/gxt.cpp` | `gxt.rs` | `american.gxt` binary text parser, JAMCRC hash, `info.zon`/`map.zon` spatial query, and HUD territory notifications |
 | **Breakables & Street Furniture** | `include/sa/breakables.hpp`, `src/breakables.cpp` | `breakables.rs` | `data/object.dat` parser, narrow-phase SAT collision against real `ColModel`, car impact destruction, falling/smashing debris physics, and distance respawn |
+| **World Pickups & Drops** | `include/sa/pickups.hpp`, `src/pickups.cpp` | `pickups.rs` | `main.scm` SCM opcode parser (`0213`/`032B`), spinning/bobbing 3D pickups, ped weapon/money drops, and touch collection |
+| **Ledge Climbing & Mantling** | `include/sa/climb.hpp`, `src/climb.cpp` | `climb.rs` | Raycast obstacle detection, 7-probe `STAND_PROBES` clearance sweeps, native CJ `ledge_stand`/`climb_pull` animation playback |
 | **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls
