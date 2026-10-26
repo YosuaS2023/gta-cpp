@@ -21,6 +21,7 @@
 namespace sa {
 
 class Cj;
+class Breakables;
 
 struct WheelPlacement {
     Vec3 pos{0.0f, 0.0f, 0.0f};
@@ -43,6 +44,7 @@ public:
     std::vector<CarDoor> doors;
     std::vector<ColSphere> support_spheres;
     Vec3 half{1.0f, 2.0f, 0.7f};
+    Vec3 body_half{1.0f, 2.0f, 0.7f};
     Vec3 center{0.0f, 0.0f, 0.0f};
     Vec3 seat{-0.4f, 0.0f, 0.0f};
     Vec3 headlight_l{-0.7f, 1.8f, -0.05f};
@@ -144,10 +146,12 @@ public:
     void toggle_headlights();
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
     void drive(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
+    void drive_breaking(const Phys& phys, World& world, Breakables& objects, float throttle, float steer, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void drive_step(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt);
     void resolve_map_body(const Phys& phys, const World& world, Vec3& p, const Vec3& road_normal, float curb);
     void animate_wheels(float throttle, float dt);
     void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
+    void step_breaking(const Phys& phys, World& world, Breakables& objects, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void render() const;
     void render_lights(const Vec3& cam_pos) const;
 };

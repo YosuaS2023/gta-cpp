@@ -30,6 +30,7 @@
 #include "sa/population.hpp"
 #include "sa/vegetation.hpp"
 #include "sa/gxt.hpp"
+#include "sa/breakables.hpp"
 #include "sa/game_paths.hpp"
 #include <iostream>
 #include <fstream>
@@ -2241,6 +2242,178 @@ int main() {
         }
 
         std::cout << "  ✓ GXT Text Parser, JAMCRC Hashing, Navigation Zones, and Territory Tracking passed\n";
+    }
+
+    // =========================================================================
+    // Test 35: Breakable Street Furniture, SAT Narrow Phase & Impact Destruction
+    // =========================================================================
+    {
+        std::cout << "[Test 35] Breakable Street Furniture & Collision Destruction...\n";
+
+        // 1. Parser verification with authored object.dat snippet
+        const char* sample_dat =
+            "; comment\n"
+            "lamppost1,\t\t600.0,\t\t4000.0\t\t0.99,\t\t0.05,\t\t50.0,\t\t240.0,\t1.0,\t200,\t1,\t0,\t0,\t0,\t0.0, 0.0, 0.0,\t\tnone\n"
+            "wastebin,\t\t10.0,\t\t10.0\t\t0.97,\t\t0.1,\t\t120.0,\t\t0.0,   \t1.0,\t1,\t0,\t1,\t0,\t0,\t0.0, 0.0, 0.0,\t\tnone\n"
+            "pizzabox\t\t10.0,\t\t10.0\t\t1.00,\t\t0.03,\t\t50.0,\t\t0.0, \t2.0,\t20,\t2,\t1, \t0,\t2,\t0.0, 0.0, 0.0,\t\texplosion_crate\n";
+        auto o = sa::parse_object_dat(sample_dat);
+        assert(o.size() == 3);
+        assert(o.find("lamppost1") != o.end());
+        assert((o.at("lamppost1") == sa::Obj{600.0f, 240.0f, 200}));
+        assert(o.at("wastebin").uproot == 0.0f);
+        assert(o.at("pizzabox").effect == 20);
+        assert(sa::break_speed(o.at("lamppost1")) > sa::break_speed(o.at("wastebin")));
+        assert(sa::smashes(o.at("pizzabox")) && !sa::smashes(o.at("lamppost1")));
+
+        // 2. Narrow SAT collision & bumper impact test
+        auto [world, phys] = make_phys_fixture();
+        auto& col = phys.cols[0];
+        col.boxes = {
+            sa::ColBox{{-0.08f, -0.08f, 0.0f}, {0.08f, 0.08f, 7.0f}, sa::Surface{}},
+            sa::ColBox{{-0.1f, -5.0f, 6.0f}, {0.1f, 0.1f, 6.2f}, sa::Surface{}}
+        };
+        sa::Breakables objects;
+        objects.by_def = {sa::Obj{100.0f, 100.0f, 200}};
+        objects.by_col = {0};
+        objects.insts = {0};
+        objects.broken = 0;
+
+        sa::Car car;
+        car.pos = {0.0f, 0.0f, 0.0f};
+        car.model.half = {1.0f, 2.0f, 0.8f};
+        car.model.body_half = {1.0f, 2.0f, 0.8f};
+        car.model.center = {0.0f, 0.0f, 0.0f};
+        car.handling.mass = 1500.0f;
+        car.speed = 15.0f;
+
+        world.insts[0].pos = {0.0f, 3.0f, 0.0f};
+        world.insts[0].mat = sa::model_matrix(world.insts[0].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+        float f1 = objects.hit(world, phys, car, 0.01f);
+        assert(f1 == 1.0f); // overhead arm must not break a pole metres beside the car
+        assert(!world.insts[0].skip);
+
+        world.insts[0].pos = {2.8f, 0.0f, 0.0f};
+        world.insts[0].mat = sa::model_matrix(world.insts[0].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+        float f2 = objects.hit(world, phys, car, 0.01f);
+        assert(f2 == 1.0f); // no contact with a pole still beyond the bumper
+        assert(!world.insts[0].skip);
+
+        world.insts[0].pos = {2.10f, 0.0f, 0.0f};
+        world.insts[0].mat = sa::model_matrix(world.insts[0].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+        float f3 = objects.hit(world, phys, car, 0.01f);
+        assert(f3 < 1.0f); // direct bumper impact must knock the post over
+        assert(objects.broken == 1);
+        assert(world.insts[0].skip);
+
+        float f4 = objects.hit(world, phys, car, 0.01f);
+        assert(f4 == 1.0f); // a broken pole cannot charge another impact
+        (void)f1; (void)f2; (void)f3; (void)f4;
+
+        // 3. Debris aging, distance check, and respawn
+        assert(objects.debris.size() == 1);
+        assert(!objects.debris[0].smash);
+        objects.update(world, {0.0f, 0.0f, 0.0f}, 10.0f);
+        assert(objects.debris.size() == 1);
+        assert(world.insts[0].skip); // Not 20s yet
+
+        objects.update(world, {0.0f, 0.0f, 0.0f}, 15.0f); // t = 25s, but player is within 120m
+        assert(objects.debris.size() == 1);
+        assert(world.insts[0].skip);
+
+        objects.update(world, {200.0f, 200.0f, 0.0f}, 1.0f); // Player is >120m away and t > 20s
+        assert(objects.debris.empty());
+        assert(!world.insts[0].skip); // Respawned!
+
+        // 4. Authentic GTA SA game asset verification (if available)
+        auto root = sa::find_game_root();
+        if (root) {
+            auto obj_path = sa::resolve_path(*root, "data/object.dat");
+            if (obj_path && std::filesystem::exists(*obj_path)) {
+                auto w_opt = sa::World::load(*root);
+                if (w_opt) {
+                    auto& w = *w_opt;
+                    auto p = sa::Phys::load(w);
+                    auto loaded = sa::Breakables::load(w, p);
+
+                    auto str_case_eq = [](std::string_view a, std::string_view b) {
+                        if (a.size() != b.size()) return false;
+                        for (size_t k = 0; k < a.size(); ++k) {
+                            if (std::tolower(static_cast<unsigned char>(a[k])) != std::tolower(static_cast<unsigned char>(b[k])))
+                                return false;
+                        }
+                        return true;
+                    };
+
+                    size_t def = w.defs.size();
+                    for (size_t i = 0; i < w.defs.size(); ++i) {
+                        if (str_case_eq(w.defs[i].model, "lamppost1") && loaded.by_def[i].has_value()) {
+                            def = i;
+                            break;
+                        }
+                    }
+
+                    if (def < w.defs.size() && loaded.by_col[def].has_value()) {
+                        size_t col_idx = *loaded.by_col[def];
+                        assert(str_case_eq(p.cols[col_idx].name, "lamppost1"));
+                        const auto& lamppost_col = p.cols[col_idx];
+                        sa::Mat4 identity = sa::model_matrix({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+                        sa::Car lamp_car;
+                        lamp_car.pos = {0.0f, 0.0f, lamppost_col.bounds.min.z};
+                        lamp_car.model.half = {1.0f, 2.0f, 0.8f};
+                        lamp_car.model.body_half = {1.0f, 2.0f, 0.8f};
+                        lamp_car.model.center = {0.0f, 0.0f, 0.0f};
+                        assert(sa::body_contact(lamppost_col, identity, lamp_car.matrix(), lamp_car.model.center, lamp_car.model.body_half));
+
+                        lamp_car.pos.y = 3.0f;
+                        assert(!sa::body_contact(lamppost_col, identity, lamp_car.matrix(), lamp_car.model.center, lamp_car.model.body_half));
+
+                        // Swept test
+                        size_t inst = w.insts.size();
+                        w.insts.push_back(sa::WorldInstance{
+                            .def = def,
+                            .pos = {0.0f, 0.0f, 0.0f},
+                            .mat = sa::model_matrix({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, false),
+                            .lod = std::nullopt,
+                            .is_lod = false,
+                            .skip = false,
+                            .area = 0
+                        });
+                        sa::Breakables objs = loaded;
+                        objs.insts = {inst};
+                        sa::Car swept_car;
+                        swept_car.model.half = {1.0f, 2.0f, 0.8f};
+                        swept_car.model.body_half = {1.0f, 2.0f, 0.8f};
+                        swept_car.model.center = {0.0f, 0.0f, 0.0f};
+                        swept_car.handling.mass = 1500.0f;
+                        swept_car.speed = 15.0f;
+
+                        w.insts[inst].pos = {0.0f, 3.0f, 0.0f};
+                        w.insts[inst].mat = sa::model_matrix(w.insts[inst].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+                        assert(objs.hit(w, p, swept_car, 0.02f) == 1.0f);
+                        assert(!w.insts[inst].skip);
+
+                        w.insts[inst].pos = {0.0f, 0.0f, 6.0f};
+                        w.insts[inst].mat = sa::model_matrix(w.insts[inst].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+                        assert(objs.hit(w, p, swept_car, 0.02f) == 1.0f);
+                        assert(!w.insts[inst].skip);
+
+                        w.insts[inst].pos = {0.0f, 0.0f, 0.0f};
+                        w.insts[inst].mat = sa::model_matrix(w.insts[inst].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+                        assert(objs.hit(w, p, swept_car, 0.02f) < 1.0f);
+                        assert(w.insts[inst].skip);
+
+                        w.insts[inst].skip = false;
+                        objs.broken = 0;
+                        objs.debris.clear();
+                        w.insts[inst].pos = {1.6f, 0.0f, 0.0f};
+                        w.insts[inst].mat = sa::model_matrix(w.insts[inst].pos, {0.0f, 0.0f, 0.0f, 1.0f}, false);
+                        assert(objs.hit(w, p, swept_car, 0.1f) < 1.0f);
+                    }
+                }
+            }
+        }
+
+        std::cout << "  ✓ object.dat parsing, narrow SAT 3D contact, bumper impacts, and debris lifecycle passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

@@ -34,6 +34,7 @@ High-performance, clean-room C++20 reimplementation of the Grand Theft Auto: San
 | **Ambient Population & Traffic** | `include/sa/population.hpp`, `src/population.cpp` | `population.rs` | Ambient pedestrians, model cache, walking display lists, cargrp traffic spawner, and carjacking |
 | **Procedural Vegetation** | `include/sa/vegetation.hpp`, `src/vegetation.cpp` | `vegetation.rs` | Grove Street landscaping, DFF plant scaling, soil surface checks, ENEX door clearance, and foliage rendering |
 | **GXT & Navigation Zones** | `include/sa/gxt.hpp`, `src/gxt.cpp` | `gxt.rs` | `american.gxt` binary text parser, JAMCRC hash, `info.zon`/`map.zon` spatial query, and HUD territory notifications |
+| **Breakables & Street Furniture** | `include/sa/breakables.hpp`, `src/breakables.cpp` | `breakables.rs` | `data/object.dat` parser, narrow-phase SAT collision against real `ColModel`, car impact destruction, falling/smashing debris physics, and distance respawn |
 | **3D Interactive Viewer** | `include/sa/viewer.hpp`, `src/viewer.cpp` | `win.rs` | Win32 window, OpenGL context, Free-Fly, Walking mode with animated CJ, vehicle driving with chase cam, and landmark teleports |
 
 ## Controls

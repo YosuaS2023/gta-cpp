@@ -21,6 +21,7 @@
 #include "sa/population.hpp"
 #include "sa/vegetation.hpp"
 #include "sa/gxt.hpp"
+#include "sa/breakables.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -236,6 +237,9 @@ int run_viewer(World& world) {
 
     std::cout << "[TEXT] Loading authentic GTA SA american.gxt and zone definitions...\n";
     Names names = Names::load(world.root);
+
+    std::cout << "[BREAKABLES] Loading breakable street furniture from object.dat...\n";
+    Breakables breakables = Breakables::load(world, phys);
 
     std::vector<bool> traffic_light_defs(world.defs.size(), false);
     for (size_t i = 0; i < world.defs.size(); ++i) {
@@ -588,7 +592,7 @@ int run_viewer(World& world) {
 
             bool handbrake = is_key_down(VK_SPACE);
 
-            car.step(phys, world, throttle, steer_in, handbrake, dt, &veh_mgr.tire_fx);
+            car.step_breaking(phys, world, breakables, throttle, steer_in, handbrake, dt, &veh_mgr.tire_fx);
 
             auto car_water = surface(fx.water_polys(), car.pos.x, car.pos.y);
             if (car_water.has_value() && car.pos.z < *car_water) {
@@ -1146,6 +1150,8 @@ int run_viewer(World& world) {
             }
         }
 
+        breakables.update(world, player_at, dt);
+
         // Despawn distant traffic, destroyed vehicles, and abandoned cars to continuously maintain ambient traffic flow
         veh_mgr.despawn_distant(player_at, driving_car, entering, exiting, 200.0f);
 
@@ -1280,6 +1286,15 @@ int run_viewer(World& world) {
                 veh_mgr.render_lights(cam_pos);
             }
             veh_mgr.render_tire_fx(cam_pos, sky.ambient);
+        }
+
+        {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            float breakable_ambient = (sky.ambient.x + sky.ambient.y + sky.ambient.z) / 3.0f;
+            breakables.draw(world, streamer, breakable_ambient);
         }
 
         {

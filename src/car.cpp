@@ -1,4 +1,5 @@
 #include "sa/car.hpp"
+#include "sa/breakables.hpp"
 #include "sa/cj.hpp"
 #include "sa/dat.hpp"
 #include "sa/gl.hpp"
@@ -1097,6 +1098,86 @@ void Car::step(const Phys& phys, const World& world, float throttle, float steer
     drive(phys, world, throttle, steer_input, handbrake, dt, tire_fx);
 }
 
+void Car::drive_breaking(const Phys& phys, World& world, Breakables& objects, float throttle, float steer_in, bool handbrake, float dt, TireFxSystem* tire_fx) {
+    if (!std::isfinite(dt) || dt <= 0.0f || !std::isfinite(throttle) || !std::isfinite(steer_in)) return;
+
+    float radius = std::sqrt(model.body_half.x * model.body_half.x + model.body_half.y * model.body_half.y + model.body_half.z * model.body_half.z);
+    float angular = std::sqrt(yaw_rate * yaw_rate + dynamics.pitch_velocity * dynamics.pitch_velocity + dynamics.roll_velocity * dynamics.roll_velocity);
+    float motion = std::sqrt(speed * speed + lateral_speed * lateral_speed + vertical_speed * vertical_speed) + angular * radius;
+    float dt_capped = std::min(0.05f, dt);
+    int steps = static_cast<int>(std::clamp(std::ceil(std::max(dt_capped * 60.0f, motion * dt_capped / 0.4f)), 1.0f, 6.0f));
+
+    bool stopping = (throttle * speed < 0.0f && std::abs(speed) >= 0.5f);
+    float sub_dt = dt_capped / static_cast<float>(steps);
+
+    for (int s = 0; s < steps; ++s) {
+        float keep = objects.hit(world, phys, *this, sub_dt);
+        speed *= keep;
+        lateral_speed *= keep;
+
+        float pedal = (stopping && std::abs(speed) < 0.5f) ? 0.0f : std::clamp(throttle, -1.0f, 1.0f);
+        drive_step(phys, world, pedal, std::clamp(steer_in, -1.0f, 1.0f), handbrake, sub_dt);
+        if (stopping && std::abs(speed) < 0.5f) {
+            speed = 0.0f;
+        }
+    }
+
+    animate_wheels(stopping ? 0.0f : throttle, dt_capped);
+
+    for (size_t i = 0; i < 4; ++i) {
+        wheel_rotations[i] = dynamics.wheel_rotation[i];
+        wheel_compressions[i] = dynamics.wheel_compression[i];
+        wheel_contacts[i] = dynamics.wheel_contact[i];
+    }
+
+    if (tire_fx) {
+        Mat4 m = matrix();
+        Vec3 f = forward();
+        Vec3 r = right();
+        auto wheel_pts = model.wheels;
+        if (wheel_pts.size() < 4) {
+            float hx = std::max(0.6f, model.half.x * 0.85f);
+            float hy = std::max(1.0f, model.half.y * 0.70f);
+            float hz = -0.30f;
+            wheel_pts = {
+                {{-hx, hy, hz}, true},
+                {{hx, hy, hz}, false},
+                {{-hx, -hy, hz}, true},
+                {{hx, -hy, hz}, false}
+            };
+        }
+        for (size_t i = 0; i < wheel_pts.size() && i < 4; ++i) {
+            uint64_t track_id = (id << 3) | static_cast<uint64_t>(i);
+            bool in_contact = grounded && dynamics.wheel_contact[i];
+            if (in_contact) {
+                float wheel_steer = (wheel_pts[i].pos.y > 0.0f) ? steer : 0.0f;
+                Vec3 w_right = r * std::cos(wheel_steer) + f * std::sin(wheel_steer);
+                float rad = model.radius_at(wheel_pts[i].pos);
+                float susp_z = wheel_pts[i].pos.z + dynamics.wheel_offset[i] - rad;
+                Vec3 contact_pt{
+                    m.m[12] + m.m[0] * wheel_pts[i].pos.x + m.m[4] * wheel_pts[i].pos.y + m.m[8] * susp_z,
+                    m.m[13] + m.m[1] * wheel_pts[i].pos.x + m.m[5] * wheel_pts[i].pos.y + m.m[9] * susp_z,
+                    m.m[14] + m.m[2] * wheel_pts[i].pos.x + m.m[6] * wheel_pts[i].pos.y + m.m[10] * susp_z
+                };
+
+                float slip = 0.0f;
+                if (dynamics.wheel_state[i] == TyreState::Fixed) slip = 0.95f;
+                else if (dynamics.wheel_state[i] == TyreState::Spinning) slip = 0.90f;
+                else if (dynamics.wheel_state[i] == TyreState::Skidding) slip = 0.75f;
+                else if (std::abs(lateral_speed) > 1.8f) slip = std::clamp(std::abs(lateral_speed) / 5.0f, 0.0f, 1.0f);
+
+                tire_fx->add_wheel_sample(track_id, contact_pt, dynamics.support_normal, w_right, 0.12f, slip, speed, dt);
+            } else {
+                tire_fx->add_wheel_sample(track_id, pos, Vec3{0.0f, 0.0f, 1.0f}, r, 0.12f, 0.0f, speed, dt);
+            }
+        }
+    }
+}
+
+void Car::step_breaking(const Phys& phys, World& world, Breakables& objects, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx) {
+    drive_breaking(phys, world, objects, throttle, steer_input, handbrake, dt, tire_fx);
+}
+
 std::optional<float> Car::ray_body(const Vec3& origin, const Vec3& direction, float max_distance) const {
     Mat4 m = matrix();
     Vec3 relative{origin.x - m.m[12], origin.y - m.m[13], origin.z - m.m[14]};
@@ -1734,6 +1815,7 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     cm.doors = std::move(doors);
     cm.support_spheres = std::move(support_spheres);
     cm.half = half;
+    cm.body_half = half;
     cm.center = center;
     cm.seat = seat;
     cm.headlight_l = headlight_l;

@@ -51,6 +51,7 @@ add_library(sa_core STATIC
     src/population.cpp
     src/vegetation.cpp
     src/gxt.cpp
+    src/breakables.cpp
 )
 
 target_include_directories(sa_core PUBLIC
