@@ -816,7 +816,6 @@ void Cj::car_entry_pose(std::string_view key, float h, float time, float dt) {
     heading = h;
     action = std::nullopt;
     motion_key = key;
-    clip = key;
     blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
     auto it = clips.find(std::string(key));
     if (it != clips.end()) {
