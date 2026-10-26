@@ -29,6 +29,7 @@
 #include "sa/police.hpp"
 #include "sa/population.hpp"
 #include "sa/vegetation.hpp"
+#include "sa/gxt.hpp"
 #include "sa/game_paths.hpp"
 #include <iostream>
 #include <fstream>
@@ -2154,6 +2155,92 @@ int main() {
         }
 
         std::cout << "  ✓ Procedural Vegetation, Foliage Detection, and Path Clearance passed\n";
+    }
+
+    {
+        std::cout << "[Test 34] GXT Text Parser, JAMCRC Hashing, Navigation Zones, and Territory Tracking...\n";
+
+        // Unit test: plain text token conversion
+        assert(sa::plain("Press ~VEHICLE_ENTER_EXIT~ to enter car.~n~Hold ~PED_SPRINT~ to run.") == "Press F to enter car.\nHold SHIFT to run.");
+        assert(sa::plain("Use ~GO_FORWARD~, ~GO_LEFT~, ~GO_BACK~, ~GO_RIGHT~ to steer.") == "Use W, A, S, D to steer.");
+        assert(sa::plain("Text with ~r~color ~g~tags~w~.") == "Text with color tags.");
+        assert(sa::plain("No tags here") == "No tags here");
+
+        // Unit test: JAMCRC key hashing
+        uint32_t h_gan_upper = sa::key_hash("GAN");
+        uint32_t h_gan_lower = sa::key_hash("gan");
+        assert(h_gan_upper == h_gan_lower);
+        assert(sa::key_hash("GREENWO") == sa::key_hash("greenwo"));
+        assert(sa::key_hash("INFERNU") != sa::key_hash("GREENWO"));
+        (void)h_gan_upper;
+        (void)h_gan_lower;
+
+        // Unit test: zone parsing from text
+        std::string_view sample_zon =
+            "zone\n"
+            "GAN1, 0, 2222.5, -1722.33, -10.0, 2632.83, -1628.33, 200.0, 3, GAN\n"
+            "IWD1, 0, 1800.0, -1722.33, -10.0, 2222.5, -1628.33, 200.0, 3, IWD\n"
+            "end\n";
+        auto zones = sa::parse_zones(sample_zon);
+        assert(zones.size() == 2);
+        assert(zones[0].name == "GAN1");
+        assert(zones[0].label == "GAN");
+        assert(zones[1].name == "IWD1");
+        assert(zones[1].label == "IWD");
+
+        const auto* found_ganton = sa::zone_at(zones, {2495.0f, -1685.0f, 13.0f});
+        assert(found_ganton != nullptr);
+        assert(found_ganton->name == "GAN1");
+        (void)found_ganton;
+
+        const auto* found_idlewood = sa::zone_at(zones, {2000.0f, -1685.0f, 13.0f});
+        assert(found_idlewood != nullptr);
+        assert(found_idlewood->name == "IWD1");
+        (void)found_idlewood;
+
+        const auto* outside = sa::zone_at(zones, {0.0f, 0.0f, 0.0f});
+        assert(outside == nullptr);
+        (void)outside;
+
+        // Unit test: zone change tracking
+        sa::Names test_names;
+        test_names.zones = zones;
+        auto e1 = test_names.entered({2495.0f, -1685.0f, 13.0f});
+        assert(e1.has_value() && *e1 == "GAN");
+        auto e_same = test_names.entered({2496.0f, -1684.0f, 13.0f});
+        assert(!e_same.has_value()); // Same zone: no repeated event
+        auto e2 = test_names.entered({2000.0f, -1685.0f, 13.0f});
+        assert(e2.has_value() && *e2 == "IWD");
+
+        // Integration test: authentic american.gxt and zone tables (if game assets available)
+        auto root = sa::find_game_root();
+        if (root) {
+            auto gxt_path = sa::resolve_path(*root, "text/american.gxt");
+            if (gxt_path && std::filesystem::exists(*gxt_path)) {
+                auto names = sa::Names::load(*root);
+                assert(names.gxt.has_value());
+                assert(names.gxt->size() > 1000);
+                assert(!names.zones.empty());
+
+                // Authentic GTA SA strings
+                assert(names.text("GAN") == "Ganton");
+                assert(names.text("IWD") == "Idlewood");
+                assert(names.text("GREENWO") == "Greenwood");
+                assert(names.text("INFERNU") == "Infernus");
+
+                // Spatial query in authentic map zones
+                auto grove = names.zone_name({2495.0f, -1685.0f, 13.0f});
+                assert(grove.has_value() && *grove == "Ganton");
+
+                auto doherty = names.zone_name({-2026.0f, 156.0f, 29.0f});
+                assert(doherty.has_value() && doherty->find("Doherty") != std::string::npos);
+
+                auto strip = names.zone_name({2027.0f, 1007.0f, 10.8f});
+                assert(strip.has_value() && !strip->empty());
+            }
+        }
+
+        std::cout << "  ✓ GXT Text Parser, JAMCRC Hashing, Navigation Zones, and Territory Tracking passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

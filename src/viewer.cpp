@@ -20,6 +20,7 @@
 #include "sa/police.hpp"
 #include "sa/population.hpp"
 #include "sa/vegetation.hpp"
+#include "sa/gxt.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -232,6 +233,9 @@ int run_viewer(World& world) {
     std::cout << "[POLICE] Initializing wanted system and law enforcement pursuit AI...\n";
     Police police;
     std::cout << "[+] Police AI ready\n";
+
+    std::cout << "[TEXT] Loading authentic GTA SA american.gxt and zone definitions...\n";
+    Names names = Names::load(world.root);
 
     std::vector<bool> traffic_light_defs(world.defs.size(), false);
     for (size_t i = 0; i < world.defs.size(); ++i) {
@@ -1135,6 +1139,12 @@ int run_viewer(World& world) {
         float player_speed = (driving_car.has_value() && *driving_car < veh_mgr.cars.size())
             ? std::abs(veh_mgr.cars[*driving_car].speed)
             : std::sqrt(walker.velocity.x * walker.velocity.x + walker.velocity.y * walker.velocity.y);
+
+        if (streamer.area == 0) {
+            if (auto n = names.entered(player_at)) {
+                hud.message(*n);
+            }
+        }
 
         // Despawn distant traffic, destroyed vehicles, and abandoned cars to continuously maintain ambient traffic flow
         veh_mgr.despawn_distant(player_at, driving_car, entering, exiting, 200.0f);

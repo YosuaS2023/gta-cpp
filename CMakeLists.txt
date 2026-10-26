@@ -50,6 +50,7 @@ add_library(sa_core STATIC
     src/police.cpp
     src/population.cpp
     src/vegetation.cpp
+    src/gxt.cpp
 )
 
 target_include_directories(sa_core PUBLIC
