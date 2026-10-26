@@ -14,6 +14,11 @@
 #include "sa/combat.hpp"
 #include "sa/water.hpp"
 #include "sa/fx.hpp"
+#include "sa/paths.hpp"
+#include "sa/ped_avoid.hpp"
+#include "sa/traffic.hpp"
+#include "sa/police.hpp"
+#include "sa/population.hpp"
 #include <windows.h>
 #include <GL/gl.h>
 #include <iostream>
@@ -203,6 +208,16 @@ int run_viewer(World& world) {
     std::cout << "[FX] Initializing particle textures and visual effects...\n";
     Fx fx = Fx::load(world.root, gpu, std::move(water_polys));
 
+    std::cout << "[POPULATION] Loading traffic paths, pedestrian definitions, and animations...\n";
+    Population population = Population::load(world, gpu);
+    std::cout << "[+] Population ready: " << population.models.size() << " pedestrian models, "
+              << population.paths.nodes.size() << " navigation nodes, "
+              << population.paths.crossings.size() << " zebra crossings\n";
+
+    std::cout << "[POLICE] Initializing wanted system and law enforcement pursuit AI...\n";
+    Police police;
+    std::cout << "[+] Police AI ready\n";
+
     std::vector<bool> traffic_light_defs(world.defs.size(), false);
     for (size_t i = 0; i < world.defs.size(); ++i) {
         traffic_light_defs[i] = is_traffic_light(world.defs[i].model);
@@ -257,7 +272,8 @@ int run_viewer(World& world) {
     std::cout << "    T: Toggle 24-hour day/night time flow\n";
     std::cout << "    K / L: Cycle GTA SA weather presets\n";
     std::cout << "    U: Reset to auto regional weather (LA, SF, LV, Desert, Country)\n";
-    std::cout << "    - / =: Adjust draw distance\n\n";
+    std::cout << "    - / =: Adjust draw distance\n";
+    std::cout << "    P: Toggle Wanted Level (Cheat)\n\n";
 
     while (!s_quit) {
         MSG msg;
@@ -329,6 +345,13 @@ int run_viewer(World& world) {
         if (keys.pressed('4')) teleport_to({2027.0f, 1007.0f, 45.0f});
         if (keys.pressed('5')) teleport_to({-2321.0f, -1637.0f, 520.0f});
         if (keys.pressed('6')) teleport_to({1415.0f, -805.0f, 120.0f});
+
+        if (keys.pressed('P')) {
+            if (police.stars == 0) police.set_level(2);
+            else police.clear();
+            hud.stars = police.stars;
+            hud.message(police.stars > 0 ? "WANTED!" : "ALL CLEAR");
+        }
 
         if ((keys.pressed('F') || keys.pressed(VK_RETURN)) && !entering.has_value() && !exiting.has_value()) {
             if (driving_car.has_value()) {
@@ -402,6 +425,10 @@ int run_viewer(World& world) {
                     } else {
                         car.speed = 0.0f;
                         if (entry.has_value()) {
+                            if (car.driver >= 0) {
+                                population.jack(car);
+                                car.driver = -2;
+                            }
                             entering = entry;
                             hud.message("GETTING IN...");
                         } else {
@@ -895,8 +922,14 @@ int run_viewer(World& world) {
         }
 
         for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
-            if (!driving_car.has_value() || *driving_car != i) {
-                veh_mgr.cars[i].step(phys, world, 0.0f, 0.0f, true, dt, &veh_mgr.tire_fx);
+            if (driving_car.has_value() && *driving_car == i) continue;
+            auto& c = veh_mgr.cars[i];
+            // Traffic and police vehicles are stepped by Population::update and Police::update
+            if (c.traffic.has_value() || c.mission_role != 0) continue;
+            if (c.settled) continue;
+            c.step(phys, world, 0.0f, 0.0f, true, dt, &veh_mgr.tire_fx);
+            if (c.grounded && std::abs(c.speed) < 0.05f) {
+                c.settled = true;
             }
         }
         veh_mgr.tire_fx.update(dt);
@@ -933,6 +966,50 @@ int run_viewer(World& world) {
                 float rel_before = combat.reload_remaining();
                 std::string cur_weap_name = combat.weapon().name;
                 uint32_t ammo_before = combat.ammo[combat.owned[combat.current]];
+
+                // Gunfire alerts population and police
+                population.gunshot(phys, world, muzzle, false);
+                police.crime(Crime::Shot);
+
+                // Raycast against pedestrians
+                float best_ped_t = 200.0f;
+                std::optional<size_t> hit_ped_idx;
+                Hit hit_ped_type = Hit::Torso;
+
+                for (size_t pi = 0; pi < population.people.size(); ++pi) {
+                    const auto& p = population.people[pi];
+                    if (!p.alive()) continue;
+                    Vec3 head_pos{p.walker.feet.x, p.walker.feet.y, p.walker.feet.z + 1.55f};
+                    if (auto u = ray_sphere(ray_o, fwd, head_pos, 0.28f)) {
+                        if (*u < best_ped_t) {
+                            best_ped_t = *u;
+                            hit_ped_idx = pi;
+                            hit_ped_type = Hit::Head;
+                        }
+                    }
+                    Vec3 torso_pos{p.walker.feet.x, p.walker.feet.y, p.walker.feet.z + 0.95f};
+                    if (auto u = ray_sphere(ray_o, fwd, torso_pos, 0.45f)) {
+                        if (*u < best_ped_t) {
+                            best_ped_t = *u;
+                            hit_ped_idx = pi;
+                            hit_ped_type = Hit::Torso;
+                        }
+                    }
+                }
+
+                if (hit_ped_idx.has_value() && best_ped_t < hit_t) {
+                    hit_t = best_ped_t;
+                    float dmg = combat.weapon().damage;
+                    if (hit_ped_type == Hit::Head) dmg *= 3.0f;
+                    if (auto killed = population.damage(*hit_ped_idx, dmg, muzzle, hit_ped_type, true)) {
+                        if (*killed) {
+                            police.crime(Crime::KillPed);
+                            hud.message(hit_ped_type == Hit::Head ? "Headshot!" : "Pedestrian down");
+                        } else {
+                            police.crime(Crime::HitPed);
+                        }
+                    }
+                }
 
                 if (auto fire_msg = combat.fire(phys, world, veh_mgr.cars, muzzle, dir, fire_held, fire_pressed, right, up)) {
                     hud.message(fire_msg->c_str());
@@ -983,12 +1060,26 @@ int run_viewer(World& world) {
                     }
 
                     Vec3 punch_pt = walker.feet + Vec3{0.0f, 0.0f, 0.8f} + fwd * 1.4f;
+                    if (auto target_ped = population.melee_target(walker.feet, cam_yaw)) {
+                        bool down = (population.people[*target_ped].act == Act::Down);
+                        Hit hit = down ? Hit::Kick : (s_combo == 1 ? Hit::Punch1 : (s_combo == 2 ? Hit::Punch2 : Hit::Punch3));
+                        if (auto killed = population.damage(*target_ped, combat.weapon().damage * 2.0f, walker.feet, hit, true)) {
+                            audio.play(Sfx::Punch, 0.8f);
+                            if (*killed) {
+                                police.crime(Crime::KillPed);
+                                hud.message("Pedestrian down");
+                            } else {
+                                police.crime(Crime::HitPed);
+                            }
+                        }
+                    }
                     for (auto& c : veh_mgr.cars) {
                         float dx = c.pos.x - punch_pt.x;
                         float dy = c.pos.y - punch_pt.y;
                         float dz = c.pos.z - punch_pt.z;
                         if (dx * dx + dy * dy + dz * dz < 4.0f && c.health > 0.0f) {
                             c.health = std::max(0.0f, c.health - combat.weapon().damage * 1.5f);
+                            c.settled = false;
                             combat.effects.push_back(Effect{4, punch_pt, Vec3{0.0f, 0.0f, 1.8f}, 0.25f});
                             break;
                         }
@@ -1003,7 +1094,107 @@ int run_viewer(World& world) {
             audio.play_at(Sfx::Explosion, exp.pos, cam_pos, 450.0f);
             hud.damage(exp.damage_at(phys, world, walking_mode ? walker.feet : cam_pos), true);
             screen_shake = std::min(0.12f, screen_shake + 0.07f);
+            for (size_t pi = 0; pi < population.people.size(); ++pi) {
+                if (!population.people[pi].alive()) continue;
+                float d_ped = exp.damage_at(phys, world, population.people[pi].walker.feet);
+                if (d_ped > 0.0f) {
+                    if (auto killed = population.damage(pi, d_ped, exp.pos, Hit::Blast, exp.player_caused)) {
+                        if (*killed && exp.player_caused) {
+                            police.crime(Crime::KillPed);
+                        }
+                    }
+                }
+            }
+            population.alarm(exp.pos, 45.0f, true);
         }
+
+        // NPC & Traffic AI update
+        population.view = std::make_pair(cam_pos, fwd);
+        veh_mgr.view = std::make_pair(cam_pos, fwd);
+        population.wanted = police.stars;
+        police.foot_arrest = population.arresting;
+
+        Vec3 player_at = (driving_car.has_value() && *driving_car < veh_mgr.cars.size())
+            ? veh_mgr.cars[*driving_car].pos
+            : walker.feet;
+        float player_speed = (driving_car.has_value() && *driving_car < veh_mgr.cars.size())
+            ? std::abs(veh_mgr.cars[*driving_car].speed)
+            : std::sqrt(walker.velocity.x * walker.velocity.x + walker.velocity.y * walker.velocity.y);
+
+        // Despawn distant traffic, destroyed vehicles, and abandoned cars to continuously maintain ambient traffic flow
+        veh_mgr.despawn_distant(player_at, driving_car, entering, exiting, 200.0f);
+
+        police.cops_near = false;
+        if (police.stars > 0 || police.heat > 0.05f) {
+            for (const auto& p : population.people) {
+                if (p.alive() && p.model < population.models.size() && population.models[p.model].gang == COP &&
+                    distance(p.walker.feet, player_at) < 35.0f &&
+                    visible(phys, world, p.walker.feet, player_at)) {
+                    police.cops_near = true;
+                    break;
+                }
+            }
+            if (!police.cops_near) {
+                for (size_t ci = 0; ci < veh_mgr.cars.size(); ++ci) {
+                    if (is_cop(veh_mgr, ci) && (!driving_car.has_value() || *driving_car != ci) &&
+                        distance(veh_mgr.cars[ci].pos, player_at) < 35.0f &&
+                        visible(phys, world, veh_mgr.cars[ci].pos, player_at)) {
+                        police.cops_near = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (police.stars > 0 && player_speed < 1.0f) {
+            for (size_t ci = 0; ci < veh_mgr.cars.size(); ++ci) {
+                auto& c = veh_mgr.cars[ci];
+                if (!is_cop(veh_mgr, ci)) continue;
+                if (c.driver == -1 && c.def_index < veh_mgr.defs.size()) {
+                    int32_t model_id = veh_mgr.defs[c.def_index].id;
+                    c.driver = population.cop_model(model_id);
+                }
+                float d_cop = distance(c.pos, player_at);
+                if (d_cop < 18.0f && std::abs(c.speed) < 1.0f && (c.driver >= 0 || c.passenger >= 0)) {
+                    if (cop_exit_ready(police.stars, true, true, d_cop, c.speed, visible(phys, world, c.pos, player_at))) {
+                        population.cop_exit(c, ci, phys, world);
+                    }
+                }
+            }
+        }
+
+        auto impacts = population.update(world, phys, gpu, veh_mgr, player_at, driving_car, dt);
+
+        for (const auto& [snd_pos, snd_open] : population.door_sounds) {
+            audio.play_at(snd_open ? Sfx::DoorOpen : Sfx::DoorClose, snd_pos, cam_pos, 35.0f);
+        }
+        population.door_sounds.clear();
+
+        for (const auto& [shot_src, shot_dir] : population.shots) {
+            audio.play_at(Sfx::Pistol, shot_src, cam_pos, 40.0f, 0.8f);
+        }
+        population.shots.clear();
+
+        if (population.player_damage > 0.0f) {
+            hud.damage(population.player_damage, true);
+            audio.play(Sfx::Punch, 0.8f);
+            population.player_damage = 0.0f;
+        }
+
+        for (const auto& [loot_pos, money, weapon_id] : population.take_dead_loot()) {
+            hud.money += money;
+            if (money > 0) {
+                hud.message("+$" + std::to_string(money));
+            }
+        }
+
+        auto police_event = police.update(world, gpu, phys, veh_mgr, player_at, driving_car, population.paths, dt);
+        if (police_event.has_value()) {
+            if (police_event->type == PoliceEvent::Busted) {
+                hud.message("BUSTED!");
+            }
+        }
+        hud.stars = police.stars;
 
         float aspect = static_cast<float>(s_client_w) / static_cast<float>(std::max(1, s_client_h));
         float tan_y = std::tan(fov_y * 0.5f);
@@ -1048,6 +1239,8 @@ int run_viewer(World& world) {
         if (streamer.area == 0 && (streamer.hour >= 20 || streamer.hour < 6)) {
             coronas = frame_lights(streamer, draws, cam_pos, 300, traffic_light_defs);
         }
+        auto siren_coronas = police.siren_lights(veh_mgr);
+        coronas.insert(coronas.end(), siren_coronas.begin(), siren_coronas.end());
         fx.draw_lights(coronas, cam_pos, right, up);
 
         if (!veh_mgr.cars.empty() || veh_mgr.tire_fx.active_skid_points() > 0 || veh_mgr.tire_fx.active_particles() > 0) {
@@ -1062,6 +1255,19 @@ int run_viewer(World& world) {
                 veh_mgr.render_lights(cam_pos);
             }
             veh_mgr.render_tire_fx(cam_pos, sky.ambient);
+        }
+
+        {
+            glMatrixMode(GL_PROJECTION);
+            glLoadMatrixf(proj_mat.data());
+            glMatrixMode(GL_MODELVIEW);
+            glLoadMatrixf(view_mat.data());
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+
+            float ped_light = std::clamp(std::max({sky.ambient.x, sky.ambient.y, sky.ambient.z}), 0.25f, 1.0f);
+            population.render(cam_pos, ped_light);
+            population.render_drivers(veh_mgr.cars, driving_car, cam_pos, ped_light);
         }
 
         if (!driving_car.has_value() && walking_mode && cj) {

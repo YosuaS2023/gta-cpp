@@ -578,4 +578,11 @@ std::optional<Mat4> Ped::bone_matrix(
     return world[target_idx];
 }
 
+std::vector<Vec3> Ped::pose_layered(
+    const Animation& base, float tb,
+    const Animation& over, float to
+) const {
+    return pose_aim(std::make_pair(&base, tb), std::make_pair(&over, to), std::nullopt);
+}
+
 }

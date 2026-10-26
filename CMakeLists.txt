@@ -44,6 +44,11 @@ add_library(sa_core STATIC
     src/combat.cpp
     src/water.cpp
     src/fx.cpp
+    src/paths.cpp
+    src/ped_avoid.cpp
+    src/traffic.cpp
+    src/police.cpp
+    src/population.cpp
 )
 
 target_include_directories(sa_core PUBLIC

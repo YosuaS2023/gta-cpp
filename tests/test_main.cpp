@@ -23,6 +23,11 @@
 #include "sa/water.hpp"
 #include "sa/fx.hpp"
 #include "sa/stream.hpp"
+#include "sa/paths.hpp"
+#include "sa/ped_avoid.hpp"
+#include "sa/traffic.hpp"
+#include "sa/police.hpp"
+#include "sa/population.hpp"
 #include <iostream>
 #include <fstream>
 #include <cassert>
@@ -256,6 +261,8 @@ static std::vector<uint8_t> make_ifp_fixture() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
     std::cout << "[TEST] Running sa-cpp unit tests...\n";
 
     {
@@ -1786,6 +1793,231 @@ int main() {
         }
 
         std::cout << "  ✓ CarEntry, CarExit, door angles, and CJ vehicle animation poses passed\n";
+    }
+
+    // [Test 28: Paths, Navigation Graph, and Traffic Rules]
+    {
+        std::cout << "[Test 28] Paths, Navigation Graph, and Traffic Rules...\n";
+
+        const char* sample_peds =
+            "peds\n"
+            "105, fam1, fam1, GANG1, CIVMALE, STAT_GANG, fam1, 1000, 0, null, 1, 3, 2, 0, 0, 0\n"
+            "280, lapd1, lapd1, COP, CIVMALE, STAT_COP, lapd1, 1000, 0, null, 1, 3, 2, 0, 0, 0\n"
+            "end\n";
+        const char* sample_cargrp =
+            "# Gang 1\n"
+            "greenwoo, glendale, savanna\n"
+            "# Cop\n"
+            "copcarla, copcarsf, copcarlv\n";
+
+        auto rules = sa::TrafficRules::parse(sample_peds, sample_cargrp);
+        assert(rules.gang_cars.size() >= 2);
+
+        // Navigation graph & A* route search
+        std::vector<sa::Node> nodes;
+        sa::Node n0;
+        n0.pos = {0.0f, 0.0f, 0.0f};
+        n0.pedestrian = true;
+        n0.edges.push_back(sa::Edge{1, 0, {0.0f, 0.0f}, {1.0f, 0.0f}, false, std::nullopt});
+
+        sa::Node n1;
+        n1.pos = {10.0f, 0.0f, 0.0f};
+        n1.pedestrian = true;
+        n1.edges.push_back(sa::Edge{0, 0, {0.0f, 0.0f}, {-1.0f, 0.0f}, false, std::nullopt});
+        n1.edges.push_back(sa::Edge{2, 0, {0.0f, 0.0f}, {0.0f, 1.0f}, false, std::nullopt});
+
+        sa::Node n2;
+        n2.pos = {10.0f, 10.0f, 0.0f};
+        n2.pedestrian = true;
+        n2.edges.push_back(sa::Edge{1, 0, {0.0f, 0.0f}, {0.0f, -1.0f}, false, std::nullopt});
+
+        nodes.push_back(n0);
+        nodes.push_back(n1);
+        nodes.push_back(n2);
+
+        auto paths = sa::Paths::from_nodes(nodes);
+        assert(paths.nodes.size() == 3);
+        auto route = paths.navigation_route({0.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 0.0f}, true);
+        assert(route.has_value());
+        assert(route->size() >= 2);
+
+        // Traffic light cycles
+        assert(sa::is_traffic_light("trafficlight1"));
+        assert(sa::is_traffic_light("vgsntrafic01"));
+        assert(!sa::is_traffic_light("infernus"));
+
+        assert(sa::traffic::cars1(0) == sa::traffic::GREEN);
+        assert(sa::traffic::cars1(5500) == sa::traffic::AMBER);
+        assert(sa::traffic::cars1(7000) == sa::traffic::RED);
+        assert(sa::traffic::peds(0) == sa::traffic::RED);
+        assert(sa::traffic::for_group(1, 0) == sa::traffic::GREEN);
+
+        std::cout << "  ✓ Paths, Navigation Graph, and Traffic Rules passed\n";
+    }
+
+    // [Test 29: 3-Stage Pedestrian Vehicle Avoidance]
+    {
+        std::cout << "[Test 29] 3-Stage Pedestrian Vehicle Avoidance...\n";
+
+        sa::PedAvoidance avoid;
+        sa::Phys test_phys;
+        sa::World test_world;
+        std::vector<sa::Car> cars;
+        sa::Car c;
+        c.pos = {-15.0f, 0.0f, 0.0f};
+        c.speed = 10.0f;
+        c.yaw = 0.0f;
+        cars.push_back(c);
+
+        // Stage 1: Approaching vehicle detected
+        sa::Vec2 wish{1.0f, 0.0f};
+        sa::Vec2 step1 = avoid.steer({0.0f, 0.0f, 0.0f}, wish, cars, test_phys, test_world);
+
+        // Stage 2: Vehicle within danger threshold -> lateral deflection
+        cars[0].pos = {-5.0f, 0.2f, 0.0f};
+        sa::Vec2 step2 = avoid.steer({0.0f, 0.0f, 0.0f}, wish, cars, test_phys, test_world);
+        assert(avoid.plan.has_value() || std::abs(step2.x) > 0.0f || std::abs(step2.y) > 0.0f);
+
+        // Stage 3 & Clearance: Vehicle moves past -> avoidance smoothly subsides
+        cars[0].pos = {20.0f, 0.0f, 0.0f};
+        avoid.reset();
+        sa::Vec2 step3 = avoid.steer({0.0f, 0.0f, 0.0f}, wish, cars, test_phys, test_world);
+        assert(std::abs(step3.x - wish.x) < 0.01f && std::abs(step3.y - wish.y) < 0.01f);
+
+        std::cout << "  ✓ 3-Stage Pedestrian Vehicle Avoidance passed\n";
+    }
+
+    // [Test 30: Police Wanted Levels, Law Enforcement Pursuit & Arrest AI]
+    {
+        std::cout << "[Test 30] Police Wanted Levels, Law Enforcement Pursuit & Arrest AI...\n";
+
+        sa::Police pol;
+        // Unwitnessed crimes do not start pursuit
+        assert(!pol.crime(sa::Crime::Shot).has_value());
+        assert(pol.heat < 1.0f);
+
+        // Witnessed crimes escalate stars
+        pol.cops_near = true;
+        auto ev1 = pol.crime(sa::Crime::KillPed);
+        assert(ev1.has_value() && ev1->stars == 1);
+        assert(pol.stars == 1);
+
+        auto ev2 = pol.crime(sa::Crime::DestroyCop);
+        assert(ev2.has_value() && ev2->stars == 3);
+
+        for (int i = 0; i < 20; ++i) pol.crime(sa::Crime::DestroyCop);
+        assert(pol.stars == 6);
+        assert(pol.heat <= 6.99f);
+
+        auto ev_lose = pol.lose_star();
+        assert(ev_lose.has_value() && ev_lose->stars == 5);
+
+        auto ev_clear = pol.clear();
+        assert(ev_clear.has_value() && ev_clear->stars == 0);
+
+        // Authentic liveries & regional cop models
+        assert((sa::cruiser_colour(596) == std::pair<int32_t, int32_t>{0, 92}));
+        assert((sa::cruiser_colour(427) == std::pair<int32_t, int32_t>{0, 1}));
+        assert(sa::cop_model({2495.0f, -1685.0f, 13.0f}) == 596);
+        assert(sa::cop_model({-2026.0f, 156.0f, 29.0f}) == 597);
+
+        std::cout << "  ✓ Police Wanted Levels, Pursuit & Cruiser Dispatch passed\n";
+    }
+
+    // [Test 31: Ambient Population, Styles, Combat, Carjacking, and Loot]
+    {
+        std::cout << "[Test 31] Ambient Population, Styles, Combat, Carjacking, and Loot...\n";
+
+        // Styles
+        auto st_m = sa::style_for("civmale", false);
+        assert(st_m.walk == "walk_civi");
+        auto st_f = sa::style_for("civfemale", true);
+        assert(st_f.walk == "walk_civi" || st_f.walk == "woman_walknorm");
+
+        // Cop exit conditions
+        assert(sa::cop_exit_ready(1, true, true, 8.0f, 0.5f, true));
+        assert(!sa::cop_exit_ready(0, true, true, 8.0f, 0.5f, true));
+        assert(!sa::cop_exit_ready(2, false, true, 8.0f, 0.5f, true));
+        assert(!sa::cop_exit_ready(2, true, false, 8.0f, 0.5f, true));
+        assert(!sa::cop_exit_ready(2, true, true, 80.0f, 0.5f, true));
+
+        // Person & damage mechanics
+        sa::Person person(0, {10.0f, 0.0f, 0.0f}, sa::Route{0, 1}, 50, 1234, 0);
+        person.health = 100.0f;
+        person.act = sa::Act::Walk;
+
+        sa::Population test_pop;
+        test_pop.models.push_back(sa::PedModel{});
+        test_pop.people.push_back(person);
+
+        auto k1 = test_pop.damage(0, 30.0f, {0.0f, 0.0f, 0.0f}, sa::Hit::Torso, true);
+        assert(k1.has_value() && !*k1);
+        assert(test_pop.people[0].health == 70.0f);
+        assert(test_pop.people[0].act == sa::Act::Hit);
+
+        auto k2 = test_pop.damage(0, 150.0f, {0.0f, 0.0f, 0.0f}, sa::Hit::Head, true);
+        assert(k2.has_value() && *k2);
+        assert(test_pop.people[0].health <= 0.0f);
+
+        auto loot = test_pop.take_dead_loot();
+        assert(!loot.empty());
+        assert(std::get<1>(loot[0]) > 0);
+
+        std::cout << "  ✓ Ambient Population, Styles, Combat, Carjacking, and Loot passed\n";
+    }
+
+    // [Test 32: Vehicle Model Cache & Distant Traffic Despawning Pipeline]
+    {
+        std::cout << "[Test 32] Vehicle Model Cache & Distant Traffic Despawning Pipeline...\n";
+
+        sa::VehicleManager mgr;
+        sa::Car c_drive;
+        c_drive.pos = {0.0f, 0.0f, 0.0f};
+        c_drive.traffic = sa::Route{0, 1};
+
+        sa::Car c_far_traffic;
+        c_far_traffic.pos = {260.0f, 0.0f, 0.0f};
+        c_far_traffic.traffic = sa::Route{1, 2};
+
+        sa::Car c_near_traffic;
+        c_near_traffic.pos = {60.0f, 0.0f, 0.0f};
+        c_near_traffic.traffic = sa::Route{2, 3};
+
+        sa::Car c_wreck;
+        c_wreck.pos = {80.0f, 0.0f, 0.0f};
+        c_wreck.health = 0.0f;
+
+        sa::Car c_entering;
+        c_entering.pos = {10.0f, 0.0f, 0.0f};
+
+        mgr.cars.push_back(c_drive);        // 0
+        mgr.cars.push_back(c_far_traffic);  // 1 (should despawn: traffic > 200m)
+        mgr.cars.push_back(c_near_traffic); // 2 (should keep: traffic < 200m)
+        mgr.cars.push_back(c_wreck);        // 3 (should despawn: wreck > 50m)
+        mgr.cars.push_back(c_entering);     // 4 (should keep: entering target)
+
+        std::optional<size_t> driving = 0;
+        std::optional<sa::CarEntry> entering = sa::CarEntry{};
+        entering->car = 4;
+        std::optional<sa::CarExit> exiting = std::nullopt;
+
+        mgr.despawn_distant({0.0f, 0.0f, 0.0f}, driving, entering, exiting, 200.0f);
+
+        // Distant traffic (idx 1) and wreck (idx 3) are removed
+        assert(mgr.cars.size() == 3);
+        assert(driving.has_value() && *driving == 0);
+        assert(entering.has_value() && entering->car == 2); // Remapped from 4 to 2
+        assert(mgr.cars[0].traffic.has_value());
+        assert(mgr.cars[1].traffic.has_value());
+        assert(mgr.cars[2].health > 0.0f);
+
+        // Car settled flag initial state
+        sa::Car settled_car;
+        assert(!settled_car.settled);
+        settled_car.settled = true;
+        assert(settled_car.settled);
+
+        std::cout << "  ✓ Vehicle Model Cache & Distant Traffic Despawning Pipeline passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

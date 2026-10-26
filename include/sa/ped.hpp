@@ -61,6 +61,10 @@ public:
         std::optional<std::pair<const Animation*, float>> over = std::nullopt,
         std::optional<AimRotation> aim = std::nullopt
     ) const;
+    std::vector<Vec3> pose_layered(
+        const Animation& base, float tb,
+        const Animation& over, float to
+    ) const;
     std::optional<Mat4> bone_matrix(
         uint32_t id,
         std::optional<std::pair<const Animation*, float>> anim = std::nullopt,

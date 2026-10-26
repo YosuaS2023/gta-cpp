@@ -9,10 +9,12 @@
 #include "vehdata.hpp"
 #include "suspension.hpp"
 #include "tire_fx.hpp"
+#include "paths.hpp"
 #include <string>
 #include <vector>
 #include <array>
 #include <unordered_map>
+#include <unordered_set>
 #include <optional>
 #include <memory>
 
@@ -74,6 +76,7 @@ struct VehicleDynamics {
     std::array<Vec2, 4> wheel_force = {{{0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f}}};
     bool body_contact = false;
     Vec3 support_normal{0.0f, 0.0f, 1.0f};
+    std::array<float, 2> occupant_damage = {0.0f, 0.0f};
 };
 
 class Car {
@@ -96,6 +99,7 @@ public:
     float yaw_rate = 0.0f;
     float steer = 0.0f;
     bool grounded = false;
+    bool settled = false;
 
     std::array<float, 4> wheel_rotations = {0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, 4> wheel_compressions = {1.0f, 1.0f, 1.0f, 1.0f};
@@ -119,6 +123,13 @@ public:
     bool brake_lights_active = false;
     bool reverse_lights_active = false;
     float headlight_brightness = 0.0f;
+
+    std::optional<Route> traffic;
+    int32_t driver = -1;
+    int32_t passenger = -1;
+    float wait = 0.0f;
+    int32_t mission_role = 0;
+    bool bike = false;
 
     Vec3 forward() const;
     Vec3 right() const;
@@ -279,6 +290,9 @@ struct CarExit {
     );
 };
 
+bool spawn_clear(const Phys& phys, const World& world, Vec3 p, float yaw, Vec3 half);
+bool ambient_vehicle(const VehicleDef& d);
+
 class VehicleManager {
 public:
     std::vector<VehicleDef> defs;
@@ -286,6 +300,8 @@ public:
     CarCols carcols;
     std::vector<Car> cars;
     TireFxSystem tire_fx;
+    std::unordered_set<uint64_t> police_custom;
+    std::optional<std::pair<Vec3, Vec3>> view;
 
     static VehicleManager load(World& world, GlGpu& gpu);
 
@@ -297,6 +313,24 @@ public:
         float yaw,
         int c1 = -1,
         int c2 = -1
+    );
+
+    std::optional<size_t> spawn(
+        World& world,
+        GlGpu& gpu,
+        uint32_t model_id,
+        Vec3 pos,
+        float yaw,
+        int c1 = -1,
+        int c2 = -1
+    );
+
+    void despawn_distant(
+        Vec3 at,
+        std::optional<size_t>& driving,
+        std::optional<CarEntry>& entering,
+        std::optional<CarExit>& exiting,
+        float max_dist = 220.0f
     );
 
     void step(const Phys& phys, const World& world, float dt);

@@ -1234,6 +1234,8 @@ void Car::update_lights(float time_hour, float rain_intensity, float throttle, b
 }
 
 void Car::render_lights(const Vec3& cam_pos) const {
+    float d2_cam = (pos.x - cam_pos.x) * (pos.x - cam_pos.x) + (pos.y - cam_pos.y) * (pos.y - cam_pos.y);
+    if (d2_cam > 80.0f * 80.0f) return;
     if (headlight_brightness <= 0.01f && !brake_lights_active && !reverse_lights_active) {
         return;
     }
@@ -1250,7 +1252,7 @@ void Car::render_lights(const Vec3& cam_pos) const {
     glEnable(GL_BLEND);
     glDepthMask(GL_FALSE);
 
-    if (headlight_brightness > 0.02f) {
+    if (headlight_brightness > 0.02f && d2_cam < 35.0f * 35.0f) {
         glBlendFunc(GL_ONE, GL_ONE);
 
         auto draw_volumetric_beam = [&](const Vec3& local_light) {
@@ -1476,6 +1478,15 @@ uint32_t VehicleManager::get_or_load_texture(World& world, GlGpu& gpu, const std
 std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, size_t def_idx, const std::array<Color3, 4>& paint) {
     if (def_idx >= defs.size()) return std::nullopt;
     const auto& def = defs[def_idx];
+
+    std::string cache_key = def.model + "_" +
+        std::to_string(paint[0][0]) + "," + std::to_string(paint[0][1]) + "," + std::to_string(paint[0][2]) + "_" +
+        std::to_string(paint[1][0]) + "," + std::to_string(paint[1][1]) + "," + std::to_string(paint[1][2]);
+
+    auto cache_it = m_model_cache.find(cache_key);
+    if (cache_it != m_model_cache.end()) {
+        return cache_it->second;
+    }
 
     auto dff_data = world.read_file(def.model + ".dff");
     if (!dff_data) return std::nullopt;
@@ -1733,6 +1744,7 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     cm.exhaust = exhaust;
     cm.wheel_radius = wheel_radius;
     cm.wheel_radius_rear = wheel_radius_rear;
+    m_model_cache[cache_key] = cm;
     return cm;
 }
 
@@ -1786,12 +1798,139 @@ std::optional<size_t> VehicleManager::spawn(
     car.model = std::move(*cm);
     car.pos = pos;
     car.yaw = yaw;
-    car.manual_lights = true;
-    car.headlights_active = true;
-    car.headlight_brightness = 1.0f;
+    car.bike = (def.vehicle_type == "bike" || def.vehicle_type == "bmx" || car.model.wheels.size() == 2);
+    car.manual_lights = false;
+    car.headlights_active = false;
+    car.headlight_brightness = 0.0f;
 
     cars.push_back(std::move(car));
     return cars.size() - 1;
+}
+
+std::optional<size_t> VehicleManager::spawn(
+    World& world,
+    GlGpu& gpu,
+    uint32_t model_id,
+    Vec3 pos,
+    float yaw,
+    int c1,
+    int c2
+) {
+    for (const auto& def : defs) {
+        if (def.id == model_id) {
+            return spawn(world, gpu, def.model, pos, yaw, c1, c2);
+        }
+    }
+    return std::nullopt;
+}
+
+bool ambient_vehicle(const VehicleDef& d) {
+    bool kind_match = (d.vehicle_type == "car" || d.vehicle_type == "bike" || d.vehicle_type == "bmx");
+    bool class_match = (d.vehicle_class == "normal" || d.vehicle_class == "poorfamily" || d.vehicle_class == "richfamily" ||
+                        d.vehicle_class == "executive" || d.vehicle_class == "worker" || d.vehicle_class == "big" ||
+                        d.vehicle_class == "taxi" || d.vehicle_class == "moped" || d.vehicle_class == "motorbike" ||
+                        d.vehicle_class == "bicycle");
+    if (!kind_match || !class_match) return false;
+    if (d.handling_id.rfind("RC", 0) == 0) return false;
+    if (d.model == "rhino" || d.model == "barracks" || d.model == "enforcer" || d.model == "swatvan" ||
+        d.model == "combine" || d.model == "tractor" || d.model == "dumper" || d.model == "dozer" ||
+        d.model == "forklift" || d.model == "mower") return false;
+    return true;
+}
+
+bool spawn_clear(const Phys& phys, const World& world, Vec3 p, float yaw, Vec3 half) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+        !std::isfinite(half.x) || !std::isfinite(half.y) || !std::isfinite(half.z) ||
+        !std::isfinite(yaw)) {
+        return false;
+    }
+    Vec2 f{std::cos(yaw), std::sin(yaw)};
+    Vec2 side{-f.y, f.x};
+    float width = std::max(0.3f, half.x);
+    float length = std::max(0.5f, half.y);
+    auto point = [&](float along, float across, float z) {
+        return Vec3{
+            p.x + f.x * along + side.x * across,
+            p.y + f.y * along + side.y * across,
+            p.z + z
+        };
+    };
+    for (float along : {-length * 0.8f, length * 0.8f}) {
+        for (float across : {-width * 0.8f, width * 0.8f}) {
+            auto g = phys.ground_contact(world, point(along, across, 0.5f), 1.6f);
+            if (!g.has_value() || g->normal.z <= 0.60f || std::abs(g->height - p.z) >= 1.25f) {
+                return false;
+            }
+        }
+    }
+    int rows = static_cast<int>(std::ceil(width * 2.0f / 0.4f));
+    int columns = static_cast<int>(std::ceil(length * 2.0f / 0.4f));
+    for (int row = 0; row <= rows; ++row) {
+        float across = -width + 2.0f * width * static_cast<float>(row) / static_cast<float>(rows);
+        Vec3 origin = point(-length, across, 0.85f);
+        if (phys.raycast(world, origin, Vec3{f.x, f.y, 0.0f}, length * 2.0f).has_value()) {
+            return false;
+        }
+        for (int col = 0; col <= columns; ++col) {
+            float along = -length + 2.0f * length * static_cast<float>(col) / static_cast<float>(columns);
+            Vec3 q = point(along, across, 0.85f);
+            Vec3 pushed = phys.push_sphere(world, q, 0.18f);
+            float dx = pushed.x - q.x;
+            float dy = pushed.y - q.y;
+            float dz = pushed.z - q.z;
+            if (dx * dx + dy * dy + dz * dz > 0.0001f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void VehicleManager::despawn_distant(
+    Vec3 at,
+    std::optional<size_t>& driving,
+    std::optional<CarEntry>& entering,
+    std::optional<CarExit>& exiting,
+    float max_dist
+) {
+    if (cars.empty()) return;
+
+    std::vector<Car> keep;
+    keep.reserve(cars.size());
+    std::optional<size_t> new_driving;
+
+    for (size_t i = 0; i < cars.size(); ++i) {
+        auto& c = cars[i];
+        bool is_driving = (driving.has_value() && *driving == i);
+        bool is_entering = (entering.has_value() && entering->car == i);
+        bool is_exiting = (exiting.has_value() && exiting->car == i);
+        float d = std::hypot(c.pos.x - at.x, c.pos.y - at.y);
+
+        bool keep_it = is_driving || is_entering || is_exiting || (c.mission_role != 0);
+        if (!keep_it) {
+            if (c.traffic.has_value()) {
+                // Despawn traffic car if far away or fell through the world
+                keep_it = (d <= max_dist && c.pos.z > -100.0f);
+            } else if (c.health <= 0.0f) {
+                // Despawn wrecked car if beyond 50m
+                keep_it = (d <= 50.0f);
+            } else {
+                // Parked or spawned non-traffic car
+                keep_it = (d <= 250.0f && c.pos.z > -100.0f);
+            }
+        }
+
+        if (keep_it) {
+            size_t new_idx = keep.size();
+            if (is_driving) new_driving = new_idx;
+            if (is_entering) entering->car = new_idx;
+            if (is_exiting) exiting->car = new_idx;
+            keep.push_back(std::move(c));
+        }
+    }
+
+    cars = std::move(keep);
+    driving = new_driving;
 }
 
 void VehicleManager::step(const Phys& phys, const World& world, float dt) {
@@ -1804,6 +1943,15 @@ void VehicleManager::step(const Phys& phys, const World& world, float dt) {
 void VehicleManager::render(float ambient) const {
     setup_vehicle_lighting(ambient);
     for (const auto& car : cars) {
+        if (view.has_value()) {
+            const auto& [eye, fwd] = *view;
+            float dx = car.pos.x - eye.x;
+            float dy = car.pos.y - eye.y;
+            float dz = car.pos.z - eye.z;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > 160.0f * 160.0f) continue;
+            if (d2 > 25.0f && dx * fwd.x + dy * fwd.y + dz * fwd.z < -car.model.half.y) continue;
+        }
         car.render();
     }
     end_vehicle_lighting();
@@ -1812,6 +1960,15 @@ void VehicleManager::render(float ambient) const {
 void VehicleManager::render(const Vec3& ambient, const Vec3& directional, const Vec3& sun_dir) const {
     setup_vehicle_lighting(ambient, directional, sun_dir);
     for (const auto& car : cars) {
+        if (view.has_value()) {
+            const auto& [eye, fwd] = *view;
+            float dx = car.pos.x - eye.x;
+            float dy = car.pos.y - eye.y;
+            float dz = car.pos.z - eye.z;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > 160.0f * 160.0f) continue;
+            if (d2 > 25.0f && dx * fwd.x + dy * fwd.y + dz * fwd.z < -car.model.half.y) continue;
+        }
         car.render();
     }
     end_vehicle_lighting();
@@ -1819,6 +1976,9 @@ void VehicleManager::render(const Vec3& ambient, const Vec3& directional, const 
 
 void VehicleManager::render_lights(const Vec3& cam_pos) const {
     for (const auto& car : cars) {
+        float dx = car.pos.x - cam_pos.x;
+        float dy = car.pos.y - cam_pos.y;
+        if (dx * dx + dy * dy > 80.0f * 80.0f) continue;
         car.render_lights(cam_pos);
     }
 }
@@ -1862,7 +2022,7 @@ std::optional<Vec3> Car::door_for(const Car& car, bool right, const Phys& phys, 
 }
 
 Vec3 Car::push_person(const Vec3& p) const {
-    if (p.z > pos.z + 1.8f || p.z + 1.5f < pos.z) return p;
+    if (std::abs(p.x - pos.x) > 6.0f || std::abs(p.y - pos.y) > 6.0f || p.z > pos.z + 1.8f || p.z + 1.5f < pos.z) return p;
     Vec3 f = forward();
     float dx = p.x - pos.x;
     float dy = p.y - pos.y;
