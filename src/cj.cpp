@@ -194,6 +194,21 @@ std::optional<Cj> Cj::load(const std::filesystem::path& root, GlGpu& gpu) {
     find_anim("swim_idle", {"Swim_Tread"});
     find_anim("swim_under", {"Swim_Under"});
 
+    find_anim("car_align_l", {"CAR_align_LHS"});
+    find_anim("car_align_r", {"CAR_align_RHS"});
+    find_anim("car_open_l", {"CAR_open_LHS"});
+    find_anim("car_open_r", {"CAR_open_RHS"});
+    find_anim("car_getin_l", {"CAR_getin_LHS"});
+    find_anim("car_getin_r", {"CAR_getin_RHS"});
+    find_anim("car_close_l", {"CAR_closedoor_LHS"});
+    find_anim("car_close_r", {"CAR_closedoor_RHS"});
+    find_anim("car_getout_l", {"CAR_getout_LHS"});
+    find_anim("car_getout_r", {"CAR_getout_RHS"});
+    find_anim("car_close_out_l", {"CAR_close_LHS"});
+    find_anim("car_close_out_r", {"CAR_close_RHS"});
+    find_anim("pullout", {"CAR_pullout_LHS"});
+    find_anim("pullout_r", {"CAR_pullout_RHS"});
+
     auto anim_img_path = resolve_path(root, "anim/anim.img");
     if (anim_img_path) {
         if (auto archive = ImgArchive::open(*anim_img_path)) {
@@ -628,8 +643,12 @@ void Cj::aim_weapon_stance(int32_t model, float f, float r, bool crouched, float
 
     if (recoil_timer > 0.0f) {
         recoil_timer = std::max(0.0f, recoil_timer - dt);
-        float progress = 1.0f - (recoil_timer / std::max(1e-4f, recoil_duration));
-        aim_time = base_aim_time + progress * 0.28f;
+        if (recoil_timer > 0.0f) {
+            float progress = 1.0f - (recoil_timer / std::max(1e-4f, recoil_duration));
+            aim_time = base_aim_time + progress * 0.28f;
+        } else {
+            aim_time = base_aim_time;
+        }
     } else {
         aim_time = base_aim_time;
     }
@@ -693,8 +712,22 @@ std::optional<Mat4> Cj::hand_model_matrix() const {
 
     if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit" && !clip.ends_with("_pedal")) {
         if (!flat.empty()) {
-            Vec2 c = centroid_xy(flat);
-            if (!clip.starts_with("ledge_")) {
+            if (clip.rfind("car_getout_", 0) == 0) {
+                Vec3 root{0.0f, 0.0f, 0.0f};
+                auto it = clips.find(clip);
+                if (it != clips.end()) {
+                    for (const auto& bone : it->second.bones) {
+                        if (bone.bone_id == 0 || str_iequals(bone.name, "root")) {
+                            auto kf = sample_bone(bone, 0.0f);
+                            if (kf && kf->translation) root = *kf->translation;
+                            break;
+                        }
+                    }
+                }
+                hand.m[12] -= root.x;
+                hand.m[13] -= root.y;
+            } else if (!clip.starts_with("ledge_")) {
+                Vec2 c = centroid_xy(flat);
                 hand.m[12] -= (c.x - bind_xy.x);
                 hand.m[13] -= (c.y - bind_xy.y);
             }
@@ -776,6 +809,34 @@ void Cj::snap_sit(float car_yaw) {
     blend_t = MOVE_BLEND_TIME;
     aim_overlay = std::nullopt;
     recoil_timer = 0.0f;
+}
+
+void Cj::car_entry_pose(std::string_view key, float h, float time, float dt) {
+    aim_overlay = std::nullopt;
+    heading = h;
+    action = std::nullopt;
+    motion_key = key;
+    clip = key;
+    blend_t = std::min(blend_t + std::max(0.0f, dt), MOVE_BLEND_TIME);
+    auto it = clips.find(std::string(key));
+    if (it != clips.end()) {
+        transition(key, 0.0f);
+        float d = it->second.duration();
+        if (d <= 0.0f) d = 0.1f;
+        t = (key == "walk") ? std::fmod(time, d) : std::min(time, d);
+    }
+}
+
+void Cj::car_exit_pose(std::string_view key, float h, float time, float dt) {
+    car_entry_pose(key, h, time, dt);
+}
+
+std::optional<float> Cj::car_clip_duration(std::string_view key) const {
+    auto it = clips.find(std::string(key));
+    if (it != clips.end()) {
+        return it->second.duration();
+    }
+    return std::nullopt;
 }
 
 void Cj::driving_pose(const Car& car, float gas, float skill, float dt) {
@@ -999,10 +1060,27 @@ std::vector<std::vector<Vec3>> Cj::posed() {
     }
 
     if (motion_key != "driving" && clip != "car_sit" && clip != "car_lsit" && !clip.ends_with("_pedal")) {
-        Vec2 c = centroid_xy(flat);
-        Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
-
-        if (!clip.starts_with("ledge_")) {
+        if (clip.rfind("car_getout_", 0) == 0) {
+            Vec3 root{0.0f, 0.0f, 0.0f};
+            auto it = clips.find(clip);
+            if (it != clips.end()) {
+                for (const auto& bone : it->second.bones) {
+                    if (bone.bone_id == 0 || str_iequals(bone.name, "root")) {
+                        auto kf = sample_bone(bone, 0.0f);
+                        if (kf && kf->translation) root = *kf->translation;
+                        break;
+                    }
+                }
+            }
+            for (auto& part_verts : all_parts) {
+                for (auto& v : part_verts) {
+                    v.x -= root.x;
+                    v.y -= root.y;
+                }
+            }
+        } else if (!clip.starts_with("ledge_")) {
+            Vec2 c = centroid_xy(flat);
+            Vec2 shift{c.x - bind_xy.x, c.y - bind_xy.y};
             for (auto& part_verts : all_parts) {
                 for (auto& v : part_verts) {
                     v.x -= shift.x;

@@ -222,6 +222,8 @@ int run_viewer(World& world) {
     float screen_shake = 0.0f;
     Walker walker(spawn_pos);
     std::optional<size_t> driving_car;
+    std::optional<CarEntry> entering;
+    std::optional<CarExit> exiting;
 
     KeyTracker keys;
     auto prev_time = std::chrono::steady_clock::now();
@@ -301,6 +303,8 @@ int run_viewer(World& world) {
         }
 
         auto teleport_to = [&](Vec3 target) {
+            entering = std::nullopt;
+            exiting = std::nullopt;
             if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
                 auto& car = veh_mgr.cars[*driving_car];
                 car.pos = target;
@@ -326,30 +330,55 @@ int run_viewer(World& world) {
         if (keys.pressed('5')) teleport_to({-2321.0f, -1637.0f, 520.0f});
         if (keys.pressed('6')) teleport_to({1415.0f, -805.0f, 120.0f});
 
-        if (keys.pressed('F') || keys.pressed(VK_RETURN)) {
+        if ((keys.pressed('F') || keys.pressed(VK_RETURN)) && !entering.has_value() && !exiting.has_value()) {
             if (driving_car.has_value()) {
                 if (*driving_car < veh_mgr.cars.size()) {
                     auto& car = veh_mgr.cars[*driving_car];
-                    Vec3 r = car.right();
-                    Vec3 exit_pos = car.pos - r * 1.8f;
-                    exit_pos.z += 0.5f;
-                    if (auto g = phys.ground(world, exit_pos, 20.0f)) exit_pos.z = *g;
-                    walker.feet = exit_pos;
-                    walker.velocity = {0.0f, 0.0f};
-                    walker.vz = 0.0f;
-                    audio.play_at(Sfx::DoorClose, car.pos, cam_pos, 25.0f, 0.8f);
+                    const auto& def = veh_mgr.defs[car.def_index];
+                    bool is_bike = (def.vehicle_type == "bike" || def.vehicle_type == "bmx" || def.vehicle_type == "quad");
+                    auto exit_pos_opt = car.exit_point(phys, world);
+                    if (exit_pos_opt.has_value()) {
+                        Vec3 exit_pos = *exit_pos_opt;
+                        std::optional<std::pair<CarExit, Vec3>> timed;
+                        if (!is_bike && cj) {
+                            timed = CarExit::create(*driving_car, car, exit_pos, *cj);
+                        }
+                        if (timed.has_value()) {
+                            audio.set_vehicle(std::nullopt);
+                            audio.set_engine_state(std::nullopt);
+                            audio.set_horn(false);
+                            driving_car = std::nullopt;
+                            walker.feet = timed->second;
+                            walker.velocity = {0.0f, 0.0f};
+                            walker.vz = 0.0f;
+                            walker.grounded = true;
+                            walking_mode = true;
+                            exiting = timed->first;
+                            hud.message("GETTING OUT...");
+                        } else {
+                            if (!is_bike) {
+                                car.door_angles[0] = 1.0f;
+                                audio.play_at(Sfx::DoorOpen, car.pos, cam_pos, 25.0f, 0.8f);
+                            }
+                            audio.set_vehicle(std::nullopt);
+                            audio.set_engine_state(std::nullopt);
+                            audio.set_horn(false);
+                            driving_car = std::nullopt;
+                            walker.feet = exit_pos;
+                            walker.velocity = {0.0f, 0.0f};
+                            walker.vz = 0.0f;
+                            walker.grounded = true;
+                            walking_mode = true;
+                            if (cj) cj->reset_pose();
+                            hud.message("ON FOOT");
+                        }
+                    } else {
+                        hud.message("STOP THE VEHICLE AND LEAVE ROOM TO EXIT");
+                    }
                 }
-                audio.set_vehicle(std::nullopt);
-                audio.set_engine_state(std::nullopt);
-                audio.set_horn(false);
-                driving_car = std::nullopt;
-                walking_mode = true;
-                if (cj) {
-                    cj->reset_pose();
-                }
-            } else if (!veh_mgr.cars.empty()) {
-                Vec3 user_pt = walking_mode ? walker.feet : cam_pos;
-                float best_dist_sq = 25.0f;
+            } else if (!veh_mgr.cars.empty() && walking_mode) {
+                Vec3 user_pt = walker.feet;
+                float best_dist_sq = 4.5f * 4.5f;
                 std::optional<size_t> best_car;
                 for (size_t i = 0; i < veh_mgr.cars.size(); ++i) {
                     const auto& car = veh_mgr.cars[i];
@@ -361,22 +390,42 @@ int run_viewer(World& world) {
                     }
                 }
                 if (best_car.has_value()) {
-                    driving_car = best_car;
-                    walking_mode = false;
-                    cam_yaw = veh_mgr.cars[*best_car].yaw;
-                    cam_pitch = -0.15f;
-                    if (cj) {
-                        cj->snap_sit(veh_mgr.cars[*best_car].yaw);
+                    auto& car = veh_mgr.cars[*best_car];
+                    const auto& def = veh_mgr.defs[car.def_index];
+                    bool is_bike = (def.vehicle_type == "bike" || def.vehicle_type == "bmx" || def.vehicle_type == "quad");
+                    std::optional<CarEntry> entry;
+                    if (!is_bike && cj) {
+                        entry = CarEntry::create(*best_car, car, walker.feet, phys, world, false);
                     }
-                    int32_t model_id = veh_mgr.defs[veh_mgr.cars[*best_car].def_index].id;
-                    audio.set_vehicle(model_id);
-                    audio.play_at(Sfx::DoorOpen, veh_mgr.cars[*best_car].pos, cam_pos, 25.0f, 0.8f);
-                    last_car_hp = veh_mgr.cars[*best_car].health;
+                    if (!is_bike && cj && !entry.has_value()) {
+                        hud.message("MOVE CLOSER TO A CLEAR CAR DOOR");
+                    } else {
+                        car.speed = 0.0f;
+                        if (entry.has_value()) {
+                            entering = entry;
+                            hud.message("GETTING IN...");
+                        } else {
+                            driving_car = best_car;
+                            walking_mode = false;
+                            cam_yaw = car.yaw;
+                            cam_pitch = -0.15f;
+                            if (cj) cj->snap_sit(car.yaw);
+                            int32_t model_id = def.id;
+                            audio.set_vehicle(model_id);
+                            audio.play_at(Sfx::DoorOpen, car.pos, cam_pos, 25.0f, 0.8f);
+                            last_car_hp = car.health;
+                            hud.message("W / S ACCELERATE / BRAKE   A / D STEER   SPACE HANDBRAKE   F EXIT");
+                        }
+                    }
+                } else {
+                    hud.message("MOVE CLOSER TO A STOPPED VEHICLE");
                 }
             }
         }
 
         if (keys.pressed('V')) {
+            entering = std::nullopt;
+            exiting = std::nullopt;
             if (driving_car.has_value()) {
                 if (*driving_car < veh_mgr.cars.size()) {
                     auto& car = veh_mgr.cars[*driving_car];
@@ -479,6 +528,8 @@ int run_viewer(World& world) {
         Vec3 fwd, right, up;
         view_matrix(cam_pos, cam_yaw, cam_pitch, view_mat, fwd, right, up);
 
+        bool was_entering = entering.has_value() || exiting.has_value();
+
         if (driving_car.has_value() && *driving_car < veh_mgr.cars.size()) {
             auto& car = veh_mgr.cars[*driving_car];
             float throttle = 0.0f;
@@ -546,7 +597,110 @@ int run_viewer(World& world) {
             audio.set_engine_state(std::nullopt);
             audio.set_horn(false);
 
-            bool aiming = (walking_mode && !driving_car.has_value() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && combat.reload_remaining() <= 0.0f);
+            if (entering.has_value()) {
+                auto& e = *entering;
+                if (e.car >= veh_mgr.cars.size() || veh_mgr.cars[e.car].health <= 0.0f || std::abs(veh_mgr.cars[e.car].speed) > 2.0f) {
+                    entering = std::nullopt;
+                } else if (dt > 0.0f) {
+                    auto& car = veh_mgr.cars[e.car];
+                    auto door_opt = Car::door_for(car, e.right, phys, world);
+                    if (door_opt.has_value()) {
+                        Vec3 door = *door_opt;
+                        float previous_time = e.time;
+                        e.door = door;
+                        e.time += dt;
+
+                        if (previous_time < e.approach + CarEntry::ALIGN && e.time >= e.approach + CarEntry::ALIGN) {
+                            audio.play_at(Sfx::DoorOpen, door, cam_pos, 25.0f, 0.8f);
+                        }
+
+                        car.door_angles[e.right ? 1 : 0] = e.door_angle();
+
+                        walker.feet = e.feet();
+                        walker.velocity = {0.0f, 0.0f};
+                        walker.vz = 0.0f;
+                        walker.grounded = true;
+
+                        if (cj) {
+                            auto [clip_name, clip_t] = e.clip();
+                            float h = (clip_name == "walk") ? std::atan2(door.y - e.start.y, door.x - e.start.x) : car.yaw;
+                            cj->car_entry_pose(clip_name, h, clip_t, dt);
+                        }
+
+                        if (e.time >= e.total()) {
+                            audio.play_at(Sfx::DoorClose, door, cam_pos, 25.0f, 0.8f);
+                            car.door_angles[e.right ? 1 : 0] = 0.0f;
+                            size_t i = e.car;
+                            entering = std::nullopt;
+                            driving_car = i;
+                            walking_mode = false;
+                            cam_yaw = car.yaw;
+                            if (cj) cj->snap_sit(car.yaw);
+                            int32_t model_id = veh_mgr.defs[car.def_index].id;
+                            audio.set_vehicle(model_id);
+                            last_car_hp = car.health;
+                            hud.message("W / S ACCELERATE / BRAKE   A / D STEER   SPACE HANDBRAKE   F EXIT");
+                        }
+                    } else {
+                        entering = std::nullopt;
+                        hud.message("CAR DOOR BLOCKED");
+                    }
+                }
+            }
+            if (exiting.has_value()) {
+                auto& e = *exiting;
+                if (e.car >= veh_mgr.cars.size() || veh_mgr.cars[e.car].health <= 0.0f) {
+                    walker.feet = e.target;
+                    walker.velocity = {0.0f, 0.0f};
+                    walker.vz = 0.0f;
+                    walker.grounded = true;
+                    exiting = std::nullopt;
+                } else if (dt > 0.0f) {
+                    auto& car = veh_mgr.cars[e.car];
+                    size_t d_idx = e.door_index();
+                    float previous = e.time;
+                    e.time = std::min(e.time + dt, e.total());
+                    Vec3 door = Car::door_for(car, e.right, phys, world).value_or(e.target);
+                    car.door_angles[d_idx] = e.door_angle();
+
+                    if (!e.opened && previous < 0.12f && e.time >= 0.12f) {
+                        e.opened = true;
+                        audio.play_at(Sfx::DoorOpen, door, cam_pos, 25.0f, 0.8f);
+                    }
+                    if (previous < e.getout && e.time >= e.getout) {
+                        walker.feet = e.target;
+                        walker.velocity = {0.0f, 0.0f};
+                        walker.vz = 0.0f;
+                        walker.grounded = true;
+                        audio.play_at(Sfx::DoorClose, door, cam_pos, 25.0f, 0.8f);
+                    }
+                    walker.velocity = {0.0f, 0.0f};
+                    walker.vz = 0.0f;
+                    walker.grounded = true;
+                    if (cj) {
+                        auto [clip_name, clip_t] = e.clip();
+                        cj->car_exit_pose(clip_name, car.yaw, clip_t, dt);
+                    }
+                    if (e.time >= e.total()) {
+                        car.door_angles[d_idx] = 0.0f;
+                        walker.feet = e.target;
+                        walker.velocity = {0.0f, 0.0f};
+                        walker.vz = 0.0f;
+                        walker.grounded = true;
+                        exiting = std::nullopt;
+                        hud.message("ON FOOT");
+                    }
+                }
+            }
+
+            for (size_t ci = 0; ci < veh_mgr.cars.size(); ++ci) {
+                if ((entering.has_value() && entering->car == ci) || (exiting.has_value() && exiting->car == ci)) continue;
+                for (float& angle : veh_mgr.cars[ci].door_angles) {
+                    angle = std::max(0.0f, angle - dt * 1.5f);
+                }
+            }
+
+            bool aiming = (walking_mode && !driving_car.has_value() && !was_entering && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && combat.reload_remaining() <= 0.0f);
             aim_k += ((aiming ? 1.0f : 0.0f) - aim_k) * std::min(1.0f, 10.0f * dt);
             float target_fov = aiming ? (65.0f * (3.14159265f / 180.0f) * 0.78f) : (65.0f * (3.14159265f / 180.0f));
             fov_y += (target_fov - fov_y) * std::min(1.0f, 12.0f * dt);
@@ -554,10 +708,12 @@ int run_viewer(World& world) {
             float cy = std::cos(cam_yaw);
             float sy = std::sin(cam_yaw);
             float f = 0.0f, r = 0.0f;
-            if (is_key_down('W')) f += 1.0f;
-            if (is_key_down('S')) f -= 1.0f;
-            if (is_key_down('D')) r += 1.0f;
-            if (is_key_down('A')) r -= 1.0f;
+            if (!was_entering) {
+                if (is_key_down('W')) f += 1.0f;
+                if (is_key_down('S')) f -= 1.0f;
+                if (is_key_down('D')) r += 1.0f;
+                if (is_key_down('A')) r -= 1.0f;
+            }
 
             float l = std::max(1.0f, std::sqrt(f * f + r * r));
             float speed = aiming ? (2.2f * combat.weapon().move_speed) : (is_key_down(VK_SHIFT) ? 9.0f : 4.5f);
@@ -567,93 +723,95 @@ int run_viewer(World& world) {
                 (sy * f - cy * r) / l * speed
             };
 
-            bool pressed = keys.pressed(VK_SPACE);
-            walker.crouched = is_key_down('C');
+            bool pressed = !was_entering && keys.pressed(VK_SPACE);
+            walker.crouched = !was_entering && is_key_down('C');
 
-            auto surf_z = surface(fx.water_polys(), walker.feet.x, walker.feet.y);
-            std::optional<float> water_surface;
-            if (surf_z.has_value()) {
-                float z = *surf_z;
-                if (walker.feet.z < z - 0.6f) {
-                    auto g = phys.ground(world, {walker.feet.x, walker.feet.y, z + 0.5f}, 2.0f);
-                    if (!g.has_value() || *g < z - 0.6f) {
-                        water_surface = z;
-                    }
-                }
-            }
-
-            static float s_swim_sound_distance = 0.0f;
-            bool underwater = false;
-
-            if (water_surface.has_value()) {
-                float z = *water_surface;
-                float vertical = 0.0f;
-                if (is_key_down(VK_SPACE)) vertical += 1.0f;
-                if (is_key_down('C')) vertical -= 1.0f;
-                walker.crouched = false;
-                Vec3 before_step = walker.feet;
-                walker.swim_depth(phys, world, wish, z, vertical, dt);
-                underwater = (walker.feet.z + 1.45f < z - 0.1f);
-                float moved = std::sqrt((walker.feet.x - before_step.x) * (walker.feet.x - before_step.x) +
-                                        (walker.feet.y - before_step.y) * (walker.feet.y - before_step.y));
-                s_swim_sound_distance += moved;
-                if (s_swim_sound_distance >= 1.25f) {
-                    audio.footstep(0, true, is_key_down(VK_SHIFT), walker.feet, cam_pos);
-                    s_swim_sound_distance = std::fmod(s_swim_sound_distance, 1.25f);
-                }
-            } else {
-                s_swim_sound_distance = 0.0f;
-                if (walker.swimming) {
-                    if (surf_z.has_value()) {
-                        if (auto g = phys.ground(world, {walker.feet.x, walker.feet.y, *surf_z + 0.5f}, 2.0f)) {
-                            walker.feet.z = *g;
+            if (!was_entering) {
+                auto surf_z = surface(fx.water_polys(), walker.feet.x, walker.feet.y);
+                std::optional<float> water_surface;
+                if (surf_z.has_value()) {
+                    float z = *surf_z;
+                    if (walker.feet.z < z - 0.6f) {
+                        auto g = phys.ground(world, {walker.feet.x, walker.feet.y, z + 0.5f}, 2.0f);
+                        if (!g.has_value() || *g < z - 0.6f) {
+                            water_surface = z;
                         }
                     }
                 }
-                walker.swimming = false;
 
-                bool jump = false;
+                static float s_swim_sound_distance = 0.0f;
+                bool underwater = false;
+
+                if (water_surface.has_value()) {
+                    float z = *water_surface;
+                    float vertical = 0.0f;
+                    if (is_key_down(VK_SPACE)) vertical += 1.0f;
+                    if (is_key_down('C')) vertical -= 1.0f;
+                    walker.crouched = false;
+                    Vec3 before_step = walker.feet;
+                    walker.swim_depth(phys, world, wish, z, vertical, dt);
+                    underwater = (walker.feet.z + 1.45f < z - 0.1f);
+                    float moved = std::sqrt((walker.feet.x - before_step.x) * (walker.feet.x - before_step.x) +
+                                            (walker.feet.y - before_step.y) * (walker.feet.y - before_step.y));
+                    s_swim_sound_distance += moved;
+                    if (s_swim_sound_distance >= 1.25f) {
+                        audio.footstep(0, true, is_key_down(VK_SHIFT), walker.feet, cam_pos);
+                        s_swim_sound_distance = std::fmod(s_swim_sound_distance, 1.25f);
+                    }
+                } else {
+                    s_swim_sound_distance = 0.0f;
+                    if (walker.swimming) {
+                        if (surf_z.has_value()) {
+                            if (auto g = phys.ground(world, {walker.feet.x, walker.feet.y, *surf_z + 0.5f}, 2.0f)) {
+                                walker.feet.z = *g;
+                            }
+                        }
+                    }
+                    walker.swimming = false;
+
+                    bool jump = false;
+                    if (cj) {
+                        if (pressed && cj->request_jump(walker.grounded)) {
+                            walker.crouched = false;
+                        }
+                        jump = cj->take_jump_launch(walker.grounded, dt);
+                    } else {
+                        jump = pressed;
+                    }
+                    walker.step(phys, world, wish, jump, dt);
+                }
+
+                hud.swimming = walker.swimming;
+
                 if (cj) {
-                    if (pressed && cj->request_jump(walker.grounded)) {
-                        walker.crouched = false;
+                    std::string previous_clip = cj->clip;
+                    float previous_t = cj->t;
+
+                    cj->update(walker.velocity, dt);
+
+                    bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && !walker.swimming;
+                    if ((aiming || firing) && !walker.swimming) {
+                        cj->aim_pitch = cam_pitch;
+                        cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
+                        cj->heading = cam_yaw;
+                    } else {
+                        cj->movement_pose_with_depth(walker.crouched, !walker.grounded, walker.swimming, underwater, dt);
                     }
-                    jump = cj->take_jump_launch(walker.grounded, dt);
+
+                    size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
+                    if (foot_contacts > 0 && walker.grounded && !walker.swimming) {
+                        uint8_t material = 0;
+                        if (auto hit = phys.ground_contact(world, {walker.feet.x, walker.feet.y, walker.feet.z + 0.45f}, 0.8f)) {
+                            material = hit->material;
+                        }
+                        bool running = (cj->clip == "run" || cj->clip == "sprint");
+                        for (size_t k = 0; k < foot_contacts; ++k) {
+                            audio.footstep(material, false, running, walker.feet, cam_pos);
+                        }
+                    }
                 } else {
-                    jump = pressed;
+                    walker.step(phys, world, wish, pressed, dt);
                 }
-                walker.step(phys, world, wish, jump, dt);
-            }
-
-            hud.swimming = walker.swimming;
-
-            if (cj) {
-                std::string previous_clip = cj->clip;
-                float previous_t = cj->t;
-
-                cj->update(walker.velocity, dt);
-
-                bool firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && combat.weapon().clip > 0 && !walker.swimming;
-                if ((aiming || firing) && !walker.swimming) {
-                    cj->aim_pitch = cam_pitch;
-                    cj->aim_weapon_stance(combat.weapon().model_id, f, r, walker.crouched, dt);
-                    cj->heading = cam_yaw;
-                } else {
-                    cj->movement_pose_with_depth(walker.crouched, !walker.grounded, walker.swimming, underwater, dt);
-                }
-
-                size_t foot_contacts = cj->footstep_events_since(previous_clip, previous_t);
-                if (foot_contacts > 0 && walker.grounded && !walker.swimming) {
-                    uint8_t material = 0;
-                    if (auto hit = phys.ground_contact(world, {walker.feet.x, walker.feet.y, walker.feet.z + 0.45f}, 0.8f)) {
-                        material = hit->material;
-                    }
-                    bool running = (cj->clip == "run" || cj->clip == "sprint");
-                    for (size_t k = 0; k < foot_contacts; ++k) {
-                        audio.footstep(material, false, running, walker.feet, cam_pos);
-                    }
-                }
-            } else {
-                walker.step(phys, world, wish, pressed, dt);
             }
 
             float side = 0.55f * aim_k;
@@ -725,13 +883,13 @@ int run_viewer(World& world) {
         veh_mgr.tire_fx.update(dt);
 
         std::optional<Mat4> hand_matrix;
-        if (!driving_car.has_value() && walking_mode && cj) {
+        if (!driving_car.has_value() && walking_mode && !was_entering && cj) {
             hand_matrix = cj->weapon_matrix(walker.feet);
         }
 
-        bool fire_held = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-        bool fire_pressed = keys.pressed(VK_LBUTTON);
-        if (walking_mode && !driving_car.has_value() && s_captured && (fire_held || fire_pressed)) {
+        bool fire_held = !was_entering && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        bool fire_pressed = !was_entering && keys.pressed(VK_LBUTTON);
+        if (walking_mode && !driving_car.has_value() && !was_entering && s_captured && (fire_held || fire_pressed)) {
             if (combat.weapon().clip > 0) {
                 Vec3 muzzle = hand_matrix ? combat.muzzle_from_matrix(*hand_matrix)
                                           : Vec3{walker.feet.x, walker.feet.y, walker.feet.z + 1.3f};
@@ -986,7 +1144,10 @@ int run_viewer(World& world) {
                                     (car.current_gear == 4) ? "4" :
                                     (car.current_gear == 5) ? "5" : "6";
                 const char* lt_str = car.headlights_active ? (car.manual_lights ? "LIGHTS:ON" : "LIGHTS:AUTO") : (car.manual_lights ? "LIGHTS:OFF" : "LIGHTS:DAY");
-                swprintf_s(mode_str, L"DRIVE: %hs [G%hs] (%.0f km/h) [%hs] [%hs%hs]", car.name.c_str(), g_str, kmh, cj ? cj->clip.c_str() : "drive", lt_str, car.brake_lights_active ? " BRAKE" : "");
+            } else if (entering.has_value()) {
+                swprintf_s(mode_str, L"ENTER CAR: %hs", cj ? cj->clip.c_str() : "entering");
+            } else if (exiting.has_value()) {
+                swprintf_s(mode_str, L"EXIT CAR: %hs", cj ? cj->clip.c_str() : "exiting");
             } else if (walking_mode) {
                 if (cj) {
                     swprintf_s(mode_str, L"WALK: %hs [%hs %hs]", cj->clip.c_str(), combat.weapon().name.c_str(), combat.ammo_text().c_str());

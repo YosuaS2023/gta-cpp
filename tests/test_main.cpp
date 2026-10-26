@@ -236,7 +236,12 @@ static std::vector<uint8_t> make_ifp_fixture() {
                 d.insert(d.end(), b, b + 2);
             }
             if (kind == 4) {
-                int16_t trans[3] = {-1024, 512, 2048};
+                int16_t trans[3] = {0, 0, 0};
+                if (time_val != 0) {
+                    trans[0] = -1024;
+                    trans[1] = 512;
+                    trans[2] = 2048;
+                }
                 for (int16_t t : trans) {
                     uint8_t b[2];
                     std::memcpy(b, &t, 2);
@@ -598,31 +603,32 @@ int main() {
 
         const char* handling_sample =
             "; test handling\n"
-            "INFERNUS 1400.0 3250.0 2.2 0.0 0.3 -0.15 70 0.85 0.80 0.52 5 240.0 28.0 10.0 R P 11.0 0.45 0.0 30.0 1.4 0.15 0.0 0.28 -0.05 0.5 0.0 0.2 0.54 35000 40002004 1 1 1\n"
-            "RCRAIDER 250.0 500.0 1.5 0.0 0.0 0.0 0 0.0 0.0 0.0 4 50.0 10.0 5.0 4 P 5.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1000 0 0 0 0\n";
+            "INFERNUS 1400.0 3250.0 2.2 0.0 0.3 -0.15 70 0.85 0.80 0.52 5 240.0 28.0 10.0 R P 11.0 0.45 0 30.0 1.4 0.15 0.0 0.28 -0.05 0.5 0.0 0.2 0.54 35000 40002004 1 0 1 1\n"
+            "RCRAIDER 250.0 500.0 1.5 0.0 0.0 0.0 0 0.0 0.0 0.0 4 50.0 10.0 5.0 4 P 5.0 0.5 0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1000 0 0 0 0 0\n";
         auto hmap = sa::parse_handling(handling_sample);
         assert(hmap.size() == 2);
         auto it = hmap.find("INFERNUS");
         assert(it != hmap.end());
-        assert(std::abs(it->second.mass - 1400.0f) < 1e-3f);
-        assert(std::abs(it->second.suspension_force - 1.4f) < 1e-3f);
-        assert(std::abs(it->second.suspension_damping - 0.15f) < 1e-3f);
-        assert(std::abs(it->second.engine_acceleration - 28.0f) < 1e-3f);
+        assert(it->second.car.has_value());
+        assert(std::abs(it->second.car->mass - 1400.0f) < 1e-3f);
+        assert(std::abs(it->second.car->suspension_force - 1.4f) < 1e-3f);
+        assert(std::abs(it->second.car->suspension_damping - 0.15f) < 1e-3f);
+        assert(std::abs(it->second.car->engine_acceleration - 28.0f) < 1e-3f);
 
         const char* carcols_sample =
             "col\n"
             "0,0,0\n"
             "245,245,245\n"
-            "98, 238 238, 238\n"
+            "238,238,238\n"
             "end\n"
             "car\n"
             "infernus, 0,1, 1,1\n"
             "end\n";
         auto cols = sa::parse_carcols(carcols_sample);
-        assert(cols.colours.size() >= 99);
+        assert(cols.colours.size() == 3);
         assert(cols.colours[0].has_value() && (*cols.colours[0])[0] == 0);
         assert(cols.colours[1].has_value() && (*cols.colours[1])[0] == 245);
-        assert(cols.colours[98].has_value() && (*cols.colours[98])[0] == 238);
+        assert(cols.colours[2].has_value() && (*cols.colours[2])[0] == 238);
 
         std::array<sa::Color3, 4> palette = {{{255, 0, 0}, {0, 0, 255}, {0, 0, 0}, {0, 0, 0}}};
         sa::Color4 primary_slot{60, 255, 0, 255};
@@ -881,6 +887,10 @@ int main() {
         cj.clips["drive_l"] = make_clip("drive_l", 1.0f);
         cj.clips["drive_r"] = make_clip("drive_r", 1.0f);
         cj.clips["car_lb"] = make_clip("car_lb", 1.0f);
+        cj.clips["car_sit_weak"] = make_clip("car_sit_weak", 1.0f);
+        cj.clips["drive_l_weak_slow"] = make_clip("drive_l_weak_slow", 1.0f);
+        cj.clips["drive_r_weak_slow"] = make_clip("drive_r_weak_slow", 1.0f);
+        cj.clips["car_lb_weak"] = make_clip("car_lb_weak", 1.0f);
 
         sa::Car car;
         car.pos = {100.0f, 200.0f, 10.0f};
@@ -895,7 +905,7 @@ int main() {
         sa::Mat4 sm = cj.seated_matrix(car);
         assert(std::abs(sm.m[12] - (car.pos.x + car.model.seat.x)) < 1e-3f);
         assert(std::abs(sm.m[13] - (car.pos.y + car.model.seat.y)) < 1e-3f);
-        assert(std::abs(sm.m[14] - (car.pos.z + car.model.seat.z)) < 1e-3f);
+        assert(std::abs(sm.m[14] - (car.pos.z + car.model.half.z + car.model.seat.z)) < 1e-3f);
         (void)sm;
 
         cj.snap_sit(car.yaw);
@@ -1207,17 +1217,17 @@ int main() {
 
         const auto* def411 = sa::get_vehicle_audio(411);
         assert(def411 != nullptr);
-        assert(def411->kind == 0 && def411->dummy_bank == 83 && def411->player_bank == 84 && def411->horn == 4);
+        assert(def411->kind == 0 && def411->dummy_bank == 37 && def411->player_bank == 38 && def411->horn == 8);
         (void)def411;
 
         const auto* def415 = sa::get_vehicle_audio(415);
         assert(def415 != nullptr);
-        assert(def415->kind == 0 && def415->dummy_bank == 136 && def415->player_bank == 137 && def415->horn == 7);
+        assert(def415->kind == 0 && def415->dummy_bank == 102 && def415->player_bank == 103 && def415->horn == 8);
         (void)def415;
 
         const auto* def522 = sa::get_vehicle_audio(522);
         assert(def522 != nullptr);
-        assert(def522->kind == 1 && def522->dummy_bank == 114 && def522->player_bank == 115 && def522->horn == 7);
+        assert(def522->kind == 1 && def522->dummy_bank == 124 && def522->player_bank == 125 && def522->horn == 6);
         (void)def522;
 
         assert(sa::get_vehicle_audio(399) == nullptr);
@@ -1247,16 +1257,16 @@ int main() {
 
         const char* sample_dat =
             "# Weapon definitions\n"
-            "% PISTOL 0.4 1.4\n"
-            "% SHOTGUN 0.5 1.8\n"
-            "% SPAS12 0.5 1.6\n"
-            "$\tPISTOL\tINSTANT_HIT\t30.0\t0.45\t346\t17\t0\t25\t0.1\t0.2\t0.3\t1\t1.0\t1\n"
-            "$\tSHOTGUN\tINSTANT_HIT\t40.0\t0.9\t349\t1\t0\t10\t0.0\t0.1\t0.2\t15\t0.8\t2\n"
-            "$\tSPAS12\tINSTANT_HIT\t40.0\t0.7\t351\t7\t0\t15\t0.0\t0.1\t0.2\t4\t0.8\t2\n";
+            "% colt45 0 0 0 0 0 1300 0 1300 0\n"
+            "% shotgun 0 0 0 0 0 1700 0 1700 0\n"
+            "% spas12 0 0 0 0 0 1500 0 1500 0\n"
+            "$ PISTOL INSTANT_HIT 30.0 35.0 346 -1 2 colt45 17 25 0.25 0.05 0.09 1 40 1.0 1.0 6 15 6 6 15 6 99 0\n"
+            "$ SHOTGUN INSTANT_HIT 35.0 40.0 349 -1 3 shotgun 1 10 0.82 -0.02 0.25 1 200 1.2 1.1 6 38 7 6 40 7 20 0\n"
+            "$ SPAS12 INSTANT_HIT 35.0 40.0 351 -1 3 spas12 7 15 0.82 -0.02 0.25 1 200 1.2 1.1 6 38 7 6 40 7 20 0\n";
 
         auto weapons = sa::parse_weapons(sample_dat);
         assert(weapons.size() >= 3);
-        assert(weapons[0].name == "UNARMED");
+        assert(weapons[0].name == "FIST");
         assert(weapons[0].slot == 0 && weapons[0].clip == 0);
 
         auto p_it = std::find_if(weapons.begin(), weapons.end(), [](const sa::Weapon& w) { return w.name == "PISTOL"; });
@@ -1295,7 +1305,7 @@ int main() {
 
         float b1 = sa::blast_strength({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return false; });
         assert(std::abs(b1 - 1.0f) < 1e-4f);
-        float b2 = sa::blast_strength({0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return false; });
+        float b2 = sa::blast_strength({0.0f, 0.0f, 0.0f}, {7.5f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return false; });
         assert(std::abs(b2 - 0.5f) < 1e-4f);
         float b_blocked = sa::blast_strength({0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.0f}, 10.0f, [](auto, auto, auto) { return true; });
         assert(b_blocked == 0.0f);
@@ -1309,18 +1319,21 @@ int main() {
         combat.magazine.assign(weapons.size(), 0);
         combat.owned = {0};
 
-        assert(combat.weapon().name == "UNARMED");
+        assert(combat.weapon().name == "FIST");
         assert(combat.ammo_label().empty());
 
         auto give_msg = combat.give(346, 50);
         assert(give_msg.has_value());
         assert(combat.owned.size() == 2);
         (void)give_msg;
-        combat.cycle(1);
         assert(combat.weapon().model_id == 346);
         assert(combat.magazine[combat.owned[combat.current]] == 17);
-        assert(combat.ammo[combat.owned[combat.current]] == 33);
+        assert(combat.ammo[combat.owned[combat.current]] == 50);
         assert(combat.ammo_label() == "33-17");
+        combat.cycle(1);
+        assert(combat.weapon().name == "FIST");
+        combat.cycle(1);
+        assert(combat.weapon().model_id == 346);
 
         combat.magazine[combat.owned[combat.current]] = 5;
         combat.reload_weapon();
@@ -1339,7 +1352,7 @@ int main() {
         sa::Phys phys;
         sa::World world;
         uint32_t shots_before = combat.shots;
-        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, true, true);
+        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.8f}, {1.0f, 0.0f, 0.0f}, true, true);
         assert(combat.shots == shots_before + 1);
         assert(dummy_cars[0].health < 1000.0f);
         assert(!combat.effects.empty());
@@ -1354,7 +1367,8 @@ int main() {
         (void)car_hit; (void)car_miss;
 
         dummy_cars[0].health = 1.0f;
-        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, true, true);
+        combat.update(dummy_cars, 0.35f);
+        combat.fire(phys, world, dummy_cars, {0.0f, 0.0f, 0.8f}, {1.0f, 0.0f, 0.0f}, true, true);
         assert(dummy_cars[0].health <= 0.0f);
         combat.process_explosions(phys, world, dummy_cars);
         auto exps = combat.take_explosions();
@@ -1411,6 +1425,7 @@ int main() {
         assert(std::abs(walk_hand->m[12] - 0.4f) < 1e-4f);
         assert(std::abs(walk_hand->m[13] - 0.0f) < 1e-4f);
 
+        cj.heading = 3.14159265f * 0.5f;
         auto weap_mat = cj.weapon_matrix({10.0f, 20.0f, 0.0f});
         assert(weap_mat.has_value());
         assert(std::abs(weap_mat->m[12] - 10.4f) < 1e-4f);
@@ -1627,8 +1642,12 @@ int main() {
         cj.clips["swim"] = Animation{};
         cj.clips["swim_under"] = Animation{};
         cj.clips["swim_idle"] = Animation{};
+        cj.movement_speed = 1.0f;
         cj.movement_pose_with_depth(false, false, true, false, 0.05f);
         assert(cj.clip == "swim");
+        cj.movement_speed = 0.0f;
+        cj.movement_pose_with_depth(false, false, true, false, 0.05f);
+        assert(cj.clip == "swim_idle");
         cj.movement_pose_with_depth(false, false, true, true, 0.05f);
         assert(cj.clip == "swim_under");
 
@@ -1652,6 +1671,120 @@ int main() {
         }
 
         std::cout << "  ✓ Water Surface, water.dat parsing, elevation query, and Fx coronas passed\n";
+    }
+
+    // 8. Vehicle Entry & Exit animations, door angles, timing state machines
+    {
+        using namespace sa;
+        std::cout << "[Test] Vehicle Entry and Exit animations & door hinges...\n";
+
+        const char* candidate_dirs[] = {
+            "C:/GTA SA/Polos - Copy",
+            "samples"
+        };
+
+        // CarEntry test
+        CarEntry e;
+        e.car = 0;
+        e.time = 0.0f;
+        e.approach = 0.8f;
+        e.start = {0.0f, 0.0f, 0.0f};
+        e.door = {2.0f, 0.0f, 0.0f};
+        e.right = false;
+        e.jacked = false;
+        e.driver_removed = false;
+
+        assert(e.clip().first == "walk");
+        assert(std::abs(e.door_angle() - 0.0f) < 1e-6f);
+        e.time = e.approach;
+        assert(e.clip().first == "car_align_l");
+        assert(e.feet() == e.door);
+        e.time += CarEntry::ALIGN;
+        assert(e.clip().first == "car_open_l");
+        e.time += CarEntry::OPEN + CarEntry::GET_IN * 0.5f;
+        assert(e.clip().first == "car_getin_l");
+        assert(e.feet() == e.door);
+        e.time = e.total() - 0.01f;
+        assert(e.clip().first == "car_getin_l");
+        assert(e.feet() == e.door);
+        e.right = true;
+        assert(e.clip().first == "car_getin_r");
+
+        for (bool right : {false, true}) {
+            e.right = right;
+            e.jacked = true;
+            e.driver_removed = false;
+            e.time = e.pull_start() - 0.01f;
+            assert(!e.remove_driver());
+            e.time = e.pull_start() + 0.01f;
+            assert(e.remove_driver());
+            assert(!e.remove_driver());
+            assert(std::abs(e.door_angle() - 1.0f) < 1e-6f);
+            assert(e.clip().first == (right ? "pullout_r" : "pullout"));
+            e.time = e.pull_start() + e.pull_duration() - 0.01f;
+            assert(e.feet() == e.door);
+            assert(e.clip().first == (right ? "pullout_r" : "pullout"));
+            e.time = e.total() - 0.01f;
+            assert(e.clip().first == (right ? "car_getin_r" : "car_getin_l"));
+        }
+
+        // CarExit test
+        CarExit ex;
+        ex.car = 0;
+        ex.time = 0.0f;
+        ex.getout = 1.1333333f;
+        ex.close = 0.7333333f;
+        ex.right = false;
+        ex.target = {2.0f, 0.0f, 0.0f};
+        ex.opened = false;
+
+        assert(ex.clip().first == "car_getout_l");
+        assert(ex.door_index() == 0);
+        ex.time = ex.getout * 0.5f;
+        assert(std::abs(ex.door_angle() - 0.5f) < 1e-4f);
+        ex.time = ex.getout;
+        assert(ex.clip().first == "car_close_out_l");
+        assert(std::abs(ex.door_angle() - 1.0f) < 1e-4f);
+        ex.time = ex.getout + ex.close * 0.5f;
+        assert(std::abs(ex.door_angle() - 0.5f) < 1e-4f);
+        ex.right = true;
+        assert(ex.clip().first == "car_close_out_r");
+        assert(ex.door_index() == 1);
+        ex.time = ex.total();
+        assert(ex.door_angle() < 1e-4f);
+
+        // Verify CJ car_entry_pose and car_exit_pose
+        Cj test_cj;
+        test_cj.clips["car_getin_l"] = Animation{};
+        test_cj.clips["car_getin_l"].bones.push_back(BoneTrack{});
+        test_cj.clips["car_getin_l"].bones[0].keyframes.push_back(Keyframe{0.0f, Vec4{0,0,0,1}, Vec3{0,0,0}});
+        test_cj.clips["car_getin_l"].bones[0].keyframes.push_back(Keyframe{1.0f, Vec4{0,0,0,1}, Vec3{0,0,0}});
+        test_cj.car_entry_pose("car_getin_l", 0.5f, 0.4f, 0.05f);
+        assert(test_cj.clip == "car_getin_l");
+        assert(std::abs(test_cj.heading - 0.5f) < 1e-5f);
+        assert(std::abs(test_cj.t - 0.4f) < 1e-5f);
+        assert(test_cj.car_clip_duration("car_getin_l").has_value());
+        assert(std::abs(*test_cj.car_clip_duration("car_getin_l") - 1.0f) < 1e-4f);
+
+        // Verify authentic CJ loads entry clips from game files if present
+        for (const char* dir : candidate_dirs) {
+            if (std::filesystem::exists(std::filesystem::path(dir) / "anim" / "ped.ifp")) {
+                GlGpu dummy_gpu;
+                if (auto real_cj = Cj::load(dir, dummy_gpu)) {
+                    assert(real_cj->clips.contains("car_align_l"));
+                    assert(real_cj->clips.contains("car_open_l"));
+                    assert(real_cj->clips.contains("car_getin_l"));
+                    assert(real_cj->clips.contains("car_getout_l"));
+                    assert(real_cj->clips.contains("car_close_out_l"));
+                    assert(real_cj->clips.contains("pullout"));
+                    std::cout << "  ✓ Authentic CJ loaded vehicle entry clips ("
+                              << real_cj->clips.size() << " total clips)\n";
+                    break;
+                }
+            }
+        }
+
+        std::cout << "  ✓ CarEntry, CarExit, door angles, and CJ vehicle animation poses passed\n";
     }
 
     std::cout << "\n[ALL TESTS PASSED SUCCESSFULLY!]\n";

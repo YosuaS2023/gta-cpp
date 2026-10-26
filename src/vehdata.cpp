@@ -177,8 +177,8 @@ static std::optional<CarHandling> parse_car_handling_row(const std::vector<std::
     if (engine_type != 'P' && engine_type != 'D' && engine_type != 'E') return std::nullopt;
 
     bool abs_val = false;
-    if (t[19] == "1") abs_val = true;
-    else if (t[19] == "0") abs_val = false;
+    if (t[19] == "1" || t[19] == "1.0") abs_val = true;
+    else if (t[19] == "0" || t[19] == "0.0") abs_val = false;
     else return std::nullopt;
 
     auto mass = f(1);

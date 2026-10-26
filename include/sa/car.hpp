@@ -18,6 +18,8 @@
 
 namespace sa {
 
+class Cj;
+
 struct WheelPlacement {
     Vec3 pos{0.0f, 0.0f, 0.0f};
     bool is_left = true;
@@ -124,6 +126,10 @@ public:
     Mat4 matrix() const;
     std::optional<float> ray_body(const Vec3& origin, const Vec3& direction, float max_distance) const;
 
+    std::optional<Vec3> exit_point(const Phys& phys, const World& world) const;
+    static std::optional<Vec3> door_for(const Car& car, bool right, const Phys& phys, const World& world);
+    Vec3 push_person(const Vec3& p) const;
+
     void toggle_headlights();
     void update_lights(float time_hour, float rain_intensity, float throttle, bool handbrake, float dt);
     void drive(const Phys& phys, const World& world, float throttle, float steer, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
@@ -133,6 +139,111 @@ public:
     void step(const Phys& phys, const World& world, float throttle, float steer_input, bool handbrake, float dt, TireFxSystem* tire_fx = nullptr);
     void render() const;
     void render_lights(const Vec3& cam_pos) const;
+};
+
+struct CarEntry {
+    size_t car = 0;
+    float time = 0.0f;
+    float approach = 0.0f;
+    Vec3 start{0.0f, 0.0f, 0.0f};
+    Vec3 door{0.0f, 0.0f, 0.0f};
+    bool right = false;
+    bool jacked = false;
+    bool driver_removed = false;
+
+    static constexpr float ALIGN = 0.15f;
+    static constexpr float OPEN = 1.1f;
+    static constexpr float GET_IN = 0.6f;
+
+    float pull_start() const { return approach + ALIGN + OPEN; }
+    float pull_duration() const {
+        if (!jacked) return 0.0f;
+        return right ? 2.8f : 2.3f;
+    }
+    float total() const { return pull_start() + pull_duration() + GET_IN; }
+
+    float door_angle() const {
+        float open_start = approach + ALIGN;
+        return std::clamp((time - open_start) / OPEN, 0.0f, 1.0f);
+    }
+
+    bool remove_driver() {
+        if (jacked && !driver_removed && time >= pull_start()) {
+            driver_removed = true;
+            return true;
+        }
+        return false;
+    }
+
+    std::pair<std::string_view, float> clip() const {
+        float t = time;
+        if (t < approach) {
+            return {"walk", t};
+        } else if (t < approach + ALIGN) {
+            return {right ? "car_align_r" : "car_align_l", t - approach};
+        } else if (t < approach + ALIGN + OPEN) {
+            return {right ? "car_open_r" : "car_open_l", t - approach - ALIGN};
+        } else if (t < pull_start() + pull_duration()) {
+            return {right ? "pullout_r" : "pullout", t - pull_start()};
+        } else {
+            return {right ? "car_getin_r" : "car_getin_l", t - pull_start() - pull_duration()};
+        }
+    }
+
+    Vec3 feet() const {
+        float k = (time < approach && approach > 0.0f) ? std::clamp(time / approach, 0.0f, 1.0f) : 1.0f;
+        if (time >= approach) return door;
+        return Vec3{
+            start.x + (door.x - start.x) * k,
+            start.y + (door.y - start.y) * k,
+            start.z + (door.z - start.z) * k
+        };
+    }
+
+    static std::optional<CarEntry> create(
+        size_t i,
+        const Car& car,
+        Vec3 start,
+        const Phys& phys,
+        const World& world,
+        bool jacked = false
+    );
+};
+
+struct CarExit {
+    size_t car = 0;
+    float time = 0.0f;
+    float getout = 0.0f;
+    float close = 0.0f;
+    bool right = false;
+    Vec3 target{0.0f, 0.0f, 0.0f};
+    bool opened = false;
+
+    size_t door_index() const { return right ? 1 : 0; }
+    float total() const { return getout + close; }
+
+    std::pair<std::string_view, float> clip() const {
+        if (time < getout) {
+            return {right ? "car_getout_r" : "car_getout_l", time};
+        } else {
+            return {right ? "car_close_out_r" : "car_close_out_l", time - getout};
+        }
+    }
+
+    float door_angle() const {
+        if (time < getout) {
+            return (getout > 0.0f) ? std::clamp(time / getout, 0.0f, 1.0f) : 1.0f;
+        } else {
+            return (close > 0.0f) ? std::clamp(1.0f - (time - getout) / close, 0.0f, 1.0f) : 0.0f;
+        }
+    }
+
+    static std::optional<std::pair<CarExit, Vec3>> create(
+        size_t i,
+        const Car& car,
+        Vec3 target,
+        const Cj& cj
+    );
 };
 
 class VehicleManager {

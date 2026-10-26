@@ -1,4 +1,5 @@
 #include "sa/car.hpp"
+#include "sa/cj.hpp"
 #include "sa/dat.hpp"
 #include "sa/gl.hpp"
 #include "sa/surface.hpp"
@@ -453,6 +454,12 @@ void Car::drive_step(const Phys& phys, const World& world, float throttle, float
         }
         raw_steer += (steer_input - raw_steer) * std::min(1.0f, 10.0f * dt);
         steer = handling.steering_lock * (3.14159265f / 180.0f) * std::abs(raw_steer) * raw_steer;
+        if (grounded) {
+            dynamics.wheel_contact.fill(true);
+            if (handbrake) {
+                dynamics.wheel_state.fill(TyreState::Fixed);
+            }
+        }
         return;
     }
 
@@ -1136,6 +1143,34 @@ void Car::render() const {
         glDisable(GL_BLEND);
     }
 
+    for (const auto& d : model.doors) {
+        if (d.index >= door_angles.size()) continue;
+        float angle = door_angles[d.index];
+        float sign = (d.index % 2 == 0) ? -1.0f : 1.0f;
+        Vec3 h = d.hinge;
+        if (d.body != 0) {
+            glPushMatrix();
+            glTranslatef(h.x, h.y, h.z);
+            glRotatef(sign * angle * 65.0f, 0.0f, 0.0f, 1.0f);
+            glTranslatef(-h.x, -h.y, -h.z);
+            glCallList(d.body);
+            glPopMatrix();
+        }
+        if (d.glass != 0) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            glPushMatrix();
+            glTranslatef(h.x, h.y, h.z);
+            glRotatef(sign * angle * 65.0f, 0.0f, 0.0f, 1.0f);
+            glTranslatef(-h.x, -h.y, -h.z);
+            glCallList(d.glass);
+            glPopMatrix();
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+    }
+
     if (model.wheel_list != 0) {
         for (size_t i = 0; i < model.wheels.size(); ++i) {
             const auto& w = model.wheels[i];
@@ -1469,6 +1504,21 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
         frames.push_back({f.name, f.matrix});
     }
 
+    struct DoorData {
+        Vec3 hinge{0.0f, 0.0f, 0.0f};
+        Model opaque;
+        Model glass;
+    };
+    std::unordered_map<size_t, DoorData> door_map;
+
+    auto door_idx_of = [](std::string_view name) -> std::optional<size_t> {
+        static const std::string_view s_door_names[] = {"door_lf", "door_rf", "door_lr", "door_rr"};
+        for (size_t i = 0; i < 4; ++i) {
+            if (name.rfind(s_door_names[i], 0) == 0) return i;
+        }
+        return std::nullopt;
+    };
+
     for (auto& atom : atomics->first) {
         std::string n = to_lower(atom.name);
         if (n.rfind("wheel", 0) == 0) {
@@ -1480,6 +1530,28 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
             n.find("_lo") != std::string::npos ||
             n.rfind("ug_", 0) == 0 ||
             n.find("shadow") != std::string::npos) {
+            continue;
+        }
+
+        auto d_opt = door_idx_of(n);
+        if (d_opt) {
+            transform(atom.geom, atom.matrix);
+            Geometry opaque_g = atom.geom;
+            Geometry glass_g = atom.geom;
+            for (size_t mi = 0; mi < atom.geom.materials.size(); ++mi) {
+                auto& mat = opaque_g.materials[mi];
+                mat.color = paint_color(mat.color, paint);
+                if (mat.color[3] < 255) {
+                    if (mi < opaque_g.parts.size()) opaque_g.parts[mi].clear();
+                } else {
+                    if (mi < glass_g.parts.size()) glass_g.parts[mi].clear();
+                }
+            }
+            Vec3 hinge{atom.matrix[3][0], atom.matrix[3][1], atom.matrix[3][2]};
+            auto& dd = door_map[*d_opt];
+            dd.hinge = hinge;
+            dd.opaque.geoms.push_back(std::move(opaque_g));
+            dd.glass.geoms.push_back(std::move(glass_g));
             continue;
         }
 
@@ -1521,6 +1593,13 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
 
     uint32_t body_list = gpu.vehicle_model(body_opaque, build_tex_table(body_opaque));
     uint32_t glass_list = gpu.vehicle_model(body_glass, build_tex_table(body_glass));
+
+    std::vector<CarDoor> doors;
+    for (const auto& [idx, dd] : door_map) {
+        uint32_t door_body = dd.opaque.geoms.empty() ? 0 : gpu.vehicle_model(dd.opaque, build_tex_table(dd.opaque));
+        uint32_t door_glass = dd.glass.geoms.empty() ? 0 : gpu.vehicle_model(dd.glass, build_tex_table(dd.glass));
+        doors.push_back(CarDoor{idx, dd.hinge, door_body, door_glass});
+    }
 
     if (!own_wheel && def.wheel_model_id && *def.wheel_model_id > 0) {
         for (const auto& obj : world.defs) {
@@ -1579,6 +1658,15 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
             min_pt.z = std::min(min_pt.z, p.z); max_pt.z = std::max(max_pt.z, p.z);
         }
     }
+    for (const auto& [idx, dd] : door_map) {
+        for (const auto& g : dd.opaque.geoms) {
+            for (const auto& p : g.pos) {
+                min_pt.x = std::min(min_pt.x, p.x); max_pt.x = std::max(max_pt.x, p.x);
+                min_pt.y = std::min(min_pt.y, p.y); max_pt.y = std::max(max_pt.y, p.y);
+                min_pt.z = std::min(min_pt.z, p.z); max_pt.z = std::max(max_pt.z, p.z);
+            }
+        }
+    }
 
     Vec3 half{
         (max_pt.x - min_pt.x) * 0.5f,
@@ -1632,6 +1720,7 @@ std::optional<CarModel> VehicleManager::load_model(World& world, GlGpu& gpu, siz
     cm.glass_list = glass_list;
     cm.wheel_list = wheel_list;
     cm.wheels = std::move(wheels);
+    cm.doors = std::move(doors);
     cm.support_spheres = std::move(support_spheres);
     cm.half = half;
     cm.center = center;
@@ -1736,6 +1825,118 @@ void VehicleManager::render_lights(const Vec3& cam_pos) const {
 
 void VehicleManager::render_tire_fx(const Vec3& cam_pos, const Vec3& ambient_light) const {
     tire_fx.render(cam_pos, ambient_light);
+}
+
+std::optional<Vec3> Car::exit_point(const Phys& phys, const World& world) const {
+    if (std::abs(speed) > 2.0f) return std::nullopt;
+    Vec3 f = forward();
+    for (float side : {1.0f, -1.0f}) {
+        float gap = model.half.x + 0.75f;
+        Vec3 p{pos.x - f.y * gap * side, pos.y + f.x * gap * side, pos.z};
+        auto z = phys.ground(world, Vec3{p.x, p.y, p.z + 1.0f}, 3.0f);
+        if (!z) continue;
+        Vec3 center{p.x, p.y, *z + 0.9f};
+        Vec3 q = phys.push_sphere(world, center, 0.4f);
+        if (distance(center, q) < 0.05f) {
+            return Vec3{p.x, p.y, *z};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Vec3> Car::door_for(const Car& car, bool right, const Phys& phys, const World& world) {
+    Mat4 m = car.matrix();
+    float side = right ? 1.0f : -1.0f;
+    float x = car.model.half.x + 0.55f;
+    Vec3 p{
+        car.pos.x + m.m[0] * x * side + m.m[4] * car.model.seat.y,
+        car.pos.y + m.m[1] * x * side + m.m[5] * car.model.seat.y,
+        car.pos.z
+    };
+    auto z = phys.ground(world, Vec3{p.x, p.y, p.z + 1.5f}, 3.0f);
+    if (!z) return std::nullopt;
+    Vec3 center{p.x, p.y, *z + 0.9f};
+    Vec3 clear = phys.push_sphere(world, center, 0.4f);
+    if (distance(center, clear) > 0.2f) return std::nullopt;
+    return Vec3{p.x, p.y, *z};
+}
+
+Vec3 Car::push_person(const Vec3& p) const {
+    if (p.z > pos.z + 1.8f || p.z + 1.5f < pos.z) return p;
+    Vec3 f = forward();
+    float dx = p.x - pos.x;
+    float dy = p.y - pos.y;
+    float along = dx * f.x + dy * f.y;
+    float side = -dx * f.y + dy * f.x;
+    float length = model.half.y + 0.4f;
+    float width = model.half.x + 0.4f;
+    if (std::abs(along) >= length || std::abs(side) >= width) return p;
+    if (length - std::abs(along) < width - std::abs(side)) {
+        along = (along >= 0.0f) ? length : -length;
+    } else {
+        side = (side >= 0.0f) ? width : -width;
+    }
+    return Vec3{pos.x + along * f.x - side * f.y, pos.y + along * f.y + side * f.x, p.z};
+}
+
+std::optional<CarEntry> CarEntry::create(
+    size_t i,
+    const Car& car,
+    Vec3 start,
+    const Phys& phys,
+    const World& world,
+    bool jacked
+) {
+    Mat4 m = car.matrix();
+    Vec2 delta{start.x - car.pos.x, start.y - car.pos.y};
+    bool right = (delta.x * m.m[0] + delta.y * m.m[1]) > 0.0f;
+    auto door = Car::door_for(car, right, phys, world);
+    if (!door) return std::nullopt;
+    float d = distance(start, *door);
+    if (d > 2.8f) return std::nullopt;
+    CarEntry e;
+    e.car = i;
+    e.time = 0.0f;
+    e.approach = std::clamp(d / 2.6f, 0.25f, 1.1f);
+    e.start = start;
+    e.door = *door;
+    e.right = right;
+    e.jacked = jacked;
+    e.driver_removed = false;
+    return e;
+}
+
+std::optional<std::pair<CarExit, Vec3>> CarExit::create(
+    size_t i,
+    const Car& car,
+    Vec3 target,
+    const Cj& cj
+) {
+    Mat4 m = car.matrix();
+    Vec2 delta{target.x - car.pos.x, target.y - car.pos.y};
+    bool right = (delta.x * m.m[0] + delta.y * m.m[1]) > 0.0f;
+    std::string_view getout_key = right ? "car_getout_r" : "car_getout_l";
+    std::string_view close_key = right ? "car_close_out_r" : "car_close_out_l";
+    auto getout = cj.car_clip_duration(getout_key);
+    auto close = cj.car_clip_duration(close_key);
+    if (!getout || !close || !std::isfinite(*getout) || !std::isfinite(*close) || *getout <= 0.0f || *close <= 0.0f) {
+        return std::nullopt;
+    }
+    Vec3 s = car.model.seat;
+    Vec3 seat{
+        m.m[12] + m.m[0] * s.x + m.m[4] * s.y + m.m[8] * s.z,
+        m.m[13] + m.m[1] * s.x + m.m[5] * s.y + m.m[9] * s.z,
+        m.m[14] + m.m[2] * s.x + m.m[6] * s.y + m.m[10] * s.z - cj.lift_height()
+    };
+    CarExit e;
+    e.car = i;
+    e.time = 0.0f;
+    e.getout = *getout;
+    e.close = *close;
+    e.right = right;
+    e.target = target;
+    e.opened = false;
+    return std::make_pair(e, seat);
 }
 
 }

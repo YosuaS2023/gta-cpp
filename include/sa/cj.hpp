@@ -80,6 +80,10 @@ public:
 
     void sit_pose(float car_yaw, float dt);
     void snap_sit(float car_yaw);
+    void car_entry_pose(std::string_view key, float heading, float time, float dt);
+    void car_exit_pose(std::string_view key, float heading, float time, float dt);
+    std::optional<float> car_clip_duration(std::string_view key) const;
+    float lift_height() const { return lift; }
     void driving_pose(const Car& car, float gas, float skill, float dt);
     std::optional<Animation> driving_animation() const;
 

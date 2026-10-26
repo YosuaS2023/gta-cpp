@@ -6,10 +6,12 @@ namespace sa {
 
 struct Vec2 {
     float x = 0.0f, y = 0.0f;
+    bool operator==(const Vec2&) const = default;
 };
 
 struct Vec3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool operator==(const Vec3&) const = default;
 };
 
 inline Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -20,6 +22,15 @@ inline Vec3 operator/(const Vec3& a, float s) { return {a.x / s, a.y / s, a.z / 
 inline Vec3& operator+=(Vec3& a, const Vec3& b) { a.x += b.x; a.y += b.y; a.z += b.z; return a; }
 inline Vec3& operator-=(Vec3& a, const Vec3& b) { a.x -= b.x; a.y -= b.y; a.z -= b.z; return a; }
 inline Vec3& operator*=(Vec3& a, float s) { a.x *= s; a.y *= s; a.z *= s; return a; }
+
+inline float distance(const Vec3& a, const Vec3& b) {
+    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+inline float distance(const Vec2& a, const Vec2& b) {
+    float dx = a.x - b.x, dy = a.y - b.y;
+    return std::sqrt(dx * dx + dy * dy);
+}
 
 
 
